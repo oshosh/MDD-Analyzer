@@ -5,7 +5,7 @@
 // - .claude/rules 링크가 원본을 가리키고 paths frontmatter를 갖는지
 // - .mcp.json과 .agents/settings.json의 MCP 서버 정의가 같은지
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { dirname, relative, resolve, isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -21,7 +21,7 @@ function read(path) {
     fail(`파일을 찾을 수 없습니다: ${path}`)
     return ''
   }
-  return readFileSync(path, 'utf8')
+  return readFileSync(path, 'utf8').replace(/\r\n/g, '\n')
 }
 
 function importsOf(markdown) {
@@ -39,7 +39,25 @@ function parseJsonc(source) {
 function isLinkInto(linkPath, targetDir) {
   if (!existsSync(linkPath)) return false
   if (!lstatSync(linkPath).isSymbolicLink()) return false
-  return realpathSync(linkPath).startsWith(realpathSync(targetDir))
+  const rel = relative(realpathSync(targetDir), realpathSync(linkPath))
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
+}
+
+// 'src/features/x/**/*' → 'src/features/x' (첫 glob 문자 앞까지의 디렉터리)
+function staticPrefix(glob) {
+  const parts = glob.split('/')
+  const index = parts.findIndex((part) => /[*?[\]{}()!]/.test(part))
+  return (index === -1 ? parts : parts.slice(0, index)).join('/')
+}
+
+function yamlList(fm, key) {
+  const block = new RegExp(`^${key}:\\s*\\n((?:\\s+-.*\\n?)+)`, 'm').exec(fm)?.[1] ?? ''
+  return [...block.matchAll(/-\s*['"]?([^'"\n]+?)['"]?\s*$/gm)].map((m) => m[1])
+}
+
+function globList(fm) {
+  const value = /^globs:\s*['"]?([^'"\n]*)['"]?\s*$/m.exec(fm)?.[1] ?? ''
+  return value.split(',').map((g) => g.trim()).filter(Boolean)
 }
 
 // 1. CLAUDE.md imports
@@ -83,8 +101,20 @@ for (const name of linkedRules) {
     fail(`.claude/rules/${name}가 .agents/rules 원본을 가리키지 않습니다`)
     continue
   }
-  if (!/^paths:/m.test(frontmatter(readFileSync(linkPath, 'utf8')))) {
+  const fm = frontmatter(read(linkPath))
+  const paths = yamlList(fm, 'paths')
+  if (paths.length === 0) {
     fail(`.claude/rules/${name}에 paths frontmatter가 없어 항상 로드됩니다`)
+    continue
+  }
+  for (const glob of paths) {
+    if (!existsSync(at(staticPrefix(glob)))) {
+      fail(`.claude/rules/${name}의 paths가 없는 경로를 가리킵니다: ${glob}`)
+    }
+  }
+  const globs = globList(fm)
+  if (globs.length > 0 && JSON.stringify([...globs].sort()) !== JSON.stringify([...paths].sort())) {
+    fail(`.claude/rules/${name}의 paths와 Antigravity globs 범위가 다릅니다`)
   }
 }
 

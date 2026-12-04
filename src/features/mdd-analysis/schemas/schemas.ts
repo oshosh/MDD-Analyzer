@@ -11,7 +11,7 @@ export const MddQueryInputSchema = z.object({
   to: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .default(todayIso()),
+    .default(() => todayIso()),
   interval: z.enum(INTERVALS).default('1d'),
 })
 

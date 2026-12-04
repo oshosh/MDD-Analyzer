@@ -1,0 +1,63 @@
+name: Claude Code Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review, reopened]
+
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: Claude Review
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+    steps:
+      # 토큰이 아직 등록되지 않았으면 실패 대신 건너뜁니다.
+      - name: Check Claude token
+        id: token
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::CLAUDE_CODE_OAUTH_TOKEN secret이 없어 Claude 리뷰를 건너뜁니다."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.token.outputs.present == 'true'
+        with:
+          fetch-depth: 1
+
+      - uses: anthropics/claude-code-action@v1
+        if: steps.token.outputs.present == 'true'
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          track_progress: true
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+
+            이 PR을 한국어로 코드 리뷰하십시오. PR 브랜치는 현재 작업 디렉터리에 체크아웃되어 있습니다.
+
+            기준:
+            - 저장소의 CLAUDE.md와 그 안에서 가져오는 .agents/rules/* 규칙
+              (특히 04-math-validation의 MDD·Peak·DD 공식, FSD 레이어 의존성, TypeScript 엄격성)
+            - 실제 버그: 잘못된 조건, null/undefined, 누락된 await, 날짜·시간대, 경계값
+            - 금융 계산 정확성: 수식 변경이 있으면 tests/에 대응 테스트가 있는지
+            - 보안: 클라이언트 번들로 새는 비밀 값(NEXT_PUBLIC_), 외부 API 직접 호출, 입력 검증 누락
+
+            출력 규칙:
+            - 특정 코드 문제는 `mcp__github_inline_comment__create_inline_comment`(confirmed: true)로 해당 줄에 남기십시오.
+            - 전체 요약은 `gh pr comment`로 한 번만 남기십시오. 문제가 없으면 없다고 짧게 쓰십시오.
+            - 스타일 취향은 지적하지 말고, 재현 가능한 실패 시나리오가 있는 문제만 남기십시오.
+          claude_args: |
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"
