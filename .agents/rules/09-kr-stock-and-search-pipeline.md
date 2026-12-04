@@ -1,7 +1,14 @@
 ---
 trigger: glob
 description: '한국 주식 수급 분석 및 한글 검색 다국어 파이프라인 규칙'
-globs: 'src/app/api/**/*, src/server/services/**/*, src/components/**/*, src/app/(mdd)/_components/**/*'
+globs: 'src/app/api/**/*, src/server/services/**/*, src/features/kr-stock-trend/**/*, src/entities/kr-stock/**/*, src/features/mdd-analysis/**/*'
+# Claude Code 조건부 로딩(.claude/rules 심볼릭 링크)용. globs와 같은 범위를 유지하십시오.
+paths:
+  - 'src/app/api/**/*'
+  - 'src/server/services/**/*'
+  - 'src/features/kr-stock-trend/**/*'
+  - 'src/entities/kr-stock/**/*'
+  - 'src/features/mdd-analysis/**/*'
 ---
 
 # 🇰🇷 한국 주식 수급 및 한글 검색 규격

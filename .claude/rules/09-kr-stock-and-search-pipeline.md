@@ -1,0 +1,1 @@
+../../.agents/rules/09-kr-stock-and-search-pipeline.md

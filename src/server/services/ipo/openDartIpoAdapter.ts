@@ -42,7 +42,7 @@ const DartListResponseSchema = z.object({
 
 const DartGroupSchema = z.object({
   title: z.string(),
-  list: z.array(z.record(z.unknown())).optional().default([]),
+  list: z.array(z.record(z.string(), z.unknown())).optional().default([]),
 })
 
 const DartEstkResponseSchema = z.object({

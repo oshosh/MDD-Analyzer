@@ -119,6 +119,27 @@ pnpm knip        # 미사용 파일 및 데드 코드 검사
 pnpm test        # Vitest 금융 수식 단위 테스트
 ```
 
+### 5. AI 에이전트 지침 (Antigravity · Claude Code · Codex)
+에이전트 지침의 원본은 `.agents/`(규칙·스킬·MCP 설정) 한 곳에만 둡니다.
+
+| 도구 | 읽는 위치 |
+|---|---|
+| Antigravity | `.agents/AGENTS.md`, `.agents/settings.json` |
+| Claude Code | `CLAUDE.md`, `.claude/skills`·`.claude/rules`(원본을 가리키는 심볼릭 링크), `.mcp.json` |
+| Codex | 루트 `AGENTS.md` |
+
+스킬이나 규칙을 추가하면 `.claude/` 링크도 함께 만들고 아래 명령으로 확인하세요.
+```bash
+pnpm run verify:claude-guidance
+```
+
+> Windows에서는 심볼릭 링크를 받으려면 개발자 모드를 켜고 `git config --global core.symlinks true`를 설정한 뒤 클론해야 해요.
+
+### 6. Claude 자동 코드 리뷰
+PR을 열거나 push하면 `.github/workflows/claude-review.yml`이 Claude로 리뷰 코멘트를 남겨요.
+저장소 Secret `CLAUDE_CODE_OAUTH_TOKEN`(`claude setup-token`으로 발급)과
+[Claude GitHub App](https://github.com/apps/claude) 설치가 필요하며, Secret이 없으면 리뷰를 건너뜁니다.
+
 ---
 
 ## ⚠️ 서비스 이용 시 유의사항 (Disclaimer)
