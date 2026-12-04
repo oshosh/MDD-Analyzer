@@ -3,6 +3,7 @@ import {
   type IpoBrokerSnapshot,
   type IpoCompetitionFeedBroker,
   type IpoCompetitionFeedOffering,
+  type IpoCompetitionFeedResponse,
   type IpoDataSource,
   type IpoOfferingSnapshot,
   type IpoSubscriptionResponse,
@@ -434,12 +435,50 @@ export function createIpoSubscriptionService(
   }
 }
 
+// 증권사 경쟁률은 실시간 값이라 길게 캐시하지 않는다. 다만 화면의 30초 자동 새로고침,
+// 인접 날짜 미리 불러오기, 같은 날짜로 되돌아오기가 증권사 5곳을 매번 다시 부르지 않도록
+// 짧게 묶고, 같은 날짜의 동시 요청은 하나의 요청을 공유한다.
+const COMPETITION_CACHE_TTL_MS = 20_000
+
+export function createShortLivedCompetitionCache(
+  adapter: IpoCompetitionFeedAdapter,
+  ttlMs: number = COMPETITION_CACHE_TTL_MS,
+  now: () => number = () => Date.now()
+): IpoCompetitionFeedAdapter {
+  const entries = new Map<
+    string,
+    { expiresAt: number; value: Promise<IpoCompetitionFeedResponse> }
+  >()
+
+  return {
+    getCompetitionForDate(date: string) {
+      const current = now()
+      for (const [key, entry] of entries) {
+        if (entry.expiresAt <= current) entries.delete(key)
+      }
+
+      const cached = entries.get(date)
+      if (cached) return cached.value
+
+      const value = adapter.getCompetitionForDate(date)
+      entries.set(date, { expiresAt: current + ttlMs, value })
+      // 실패한 요청은 캐시에 남기지 않아 다음 요청에서 바로 다시 시도한다.
+      value.catch(() => entries.delete(date))
+      return value
+    },
+  }
+}
+
+const sharedCompetitionAdapter = createShortLivedCompetitionCache(
+  new CompositeScrapingAdapter()
+)
+
 export function getIpoSubscriptionCalendar(
   date: string
 ): Promise<IpoSubscriptionResponse> {
   const service = createIpoSubscriptionService(
     new OpenDartIpoAdapter(),
-    new CompositeScrapingAdapter()
+    sharedCompetitionAdapter
   )
   return service.getCalendar(date)
 }

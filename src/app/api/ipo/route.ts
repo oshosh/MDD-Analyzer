@@ -7,6 +7,9 @@ import {
 import { IpoSubscriptionQuerySchema } from '@/server/services/requestSchema'
 
 export const dynamic = 'force-dynamic'
+// 대신·한국투자·IBK 증권은 해외 IP 요청을 차단한다. Vercel 기본 리전(미국)에서는
+// 이 증권사들의 경쟁률을 가져올 수 없으므로 서울 리전에서 실행한다.
+export const preferredRegion = 'icn1'
 
 export async function GET(request: NextRequest) {
   const parsed = IpoSubscriptionQuerySchema.safeParse({

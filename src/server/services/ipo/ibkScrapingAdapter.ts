@@ -5,6 +5,10 @@ import {
   type IpoDataSource,
 } from '@entities/ipo'
 import { IpoDataSourceError } from './errors'
+import {
+  isOverseasAccessBlockedPage,
+  OVERSEAS_ACCESS_BLOCKED_COVERAGE,
+} from './overseasAccessBlock'
 
 const IBK_GATEWAY_URL = process.env.IBK_IPO_GATEWAY_URL || ''
 const IBK_TR_CODE = process.env.IBK_IPO_TR_CODE || ''
@@ -25,6 +29,12 @@ interface IbkWasfResponse {
       }
     }
   >
+}
+
+const MAX_ATTEMPTS = 2
+
+class IbkNonRetryableError extends Error {
+  override readonly name = 'IbkNonRetryableError'
 }
 
 export class IbkScrapingAdapter {
@@ -71,9 +81,15 @@ export class IbkScrapingAdapter {
         offerings,
       }
     } catch (err) {
-      console.error('[IBK Adapter Error]:', err)
+      const blocked =
+        err instanceof Error && err.message === OVERSEAS_ACCESS_BLOCKED_COVERAGE
+      if (!blocked) console.error('[IBK Adapter Error]:', err)
       return {
-        source: { ...source, status: 'unavailable' },
+        source: {
+          ...source,
+          status: 'unavailable',
+          ...(blocked ? { coverage: OVERSEAS_ACCESS_BLOCKED_COVERAGE } : {}),
+        },
         offerings: [],
       }
     }
@@ -93,7 +109,7 @@ export class IbkScrapingAdapter {
     )}&pclog_data=`
 
     let lastError: unknown = null
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
 
@@ -130,6 +146,10 @@ export class IbkScrapingAdapter {
           }
         }
 
+        if (isOverseasAccessBlockedPage(text)) {
+          throw new IbkNonRetryableError(OVERSEAS_ACCESS_BLOCKED_COVERAGE)
+        }
+
         const json = JSON.parse(text) as IbkWasfResponse
         const otb4 = json?.WA?.[IBK_TR_CODE]?.otb4
         if (!otb4?.HEADER || !otb4?.DATAS || otb4.DATAS.length === 0) {
@@ -146,7 +166,12 @@ export class IbkScrapingAdapter {
         })
       } catch (err) {
         lastError = err
-        if (attempt < 2) {
+        // 차단 페이지나 시간 초과는 다시 보내도 결과가 같고 응답만 늦어진다.
+        const retryable =
+          !(err instanceof IbkNonRetryableError) &&
+          !(err instanceof Error && err.name === 'AbortError')
+        if (!retryable) break
+        if (attempt < MAX_ATTEMPTS - 1) {
           await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)))
         }
       } finally {

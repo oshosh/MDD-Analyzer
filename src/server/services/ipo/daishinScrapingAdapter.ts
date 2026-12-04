@@ -4,6 +4,10 @@ import type {
   IpoDataSource,
 } from '@entities/ipo'
 import type { IpoCompetitionFeedAdapter } from './competitionFeedAdapter'
+import {
+  isOverseasAccessBlockedPage,
+  OVERSEAS_ACCESS_BLOCKED_COVERAGE,
+} from './overseasAccessBlock'
 
 const DAISHIN_LIST_URL = process.env.DAISHIN_IPO_LIST_URL || ''
 const REQUEST_TIMEOUT_MS = 10_000
@@ -268,6 +272,9 @@ export class DaishinScrapingAdapter implements IpoCompetitionFeedAdapter {
       }
 
       const html = await response.text()
+      if (isOverseasAccessBlockedPage(html)) {
+        return this.errorResponse(fetchedAt, OVERSEAS_ACCESS_BLOCKED_COVERAGE)
+      }
       const rows = parseDaishinHtml(html)
 
       if (rows.length === 0) {
