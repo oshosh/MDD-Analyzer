@@ -16,6 +16,17 @@ import { IbkScrapingAdapter } from './ibkScrapingAdapter'
 import { KoreaInvestScrapingAdapter } from './koreaInvestScrapingAdapter'
 import { MiraeScrapingAdapter } from './miraeScrapingAdapter'
 
+// 한 증권사가 느리거나 멈춰도 나머지 결과로 바로 응답하도록 증권사별 상한을 둔다.
+const DEFAULT_BROKER_DEADLINE_MS = 8_000
+
+function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`deadline ${ms}ms exceeded`)), ms)
+  })
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer))
+}
+
 export interface CompositeScrapingAdapterOptions {
   bridgeAdapter?: IpoCompetitionFeedAdapter
   daishinAdapter?: DaishinScrapingAdapter
@@ -24,6 +35,7 @@ export interface CompositeScrapingAdapterOptions {
   koreaInvestAdapter?: KoreaInvestScrapingAdapter
   ibkAdapter?: IbkScrapingAdapter
   now?: () => Date
+  brokerDeadlineMs?: number
 }
 
 /**
@@ -39,6 +51,7 @@ export class CompositeScrapingAdapter implements IpoCompetitionFeedAdapter {
   private readonly koreaInvestAdapter: KoreaInvestScrapingAdapter
   private readonly ibkAdapter: IbkScrapingAdapter
   private readonly now: () => Date
+  private readonly brokerDeadlineMs: number
 
   constructor(options: CompositeScrapingAdapterOptions = {}) {
     this.bridgeAdapter =
@@ -54,6 +67,8 @@ export class CompositeScrapingAdapter implements IpoCompetitionFeedAdapter {
     this.ibkAdapter =
       options.ibkAdapter ?? new IbkScrapingAdapter()
     this.now = options.now ?? (() => new Date())
+    this.brokerDeadlineMs =
+      options.brokerDeadlineMs ?? DEFAULT_BROKER_DEADLINE_MS
   }
 
   async getCompetitionForDate(
@@ -62,9 +77,10 @@ export class CompositeScrapingAdapter implements IpoCompetitionFeedAdapter {
     const fetchedAt = this.now().toISOString()
 
     // 1. Try bridge adapter first
-    const bridgeResult = await this.bridgeAdapter
-      .getCompetitionForDate(date)
-      .catch(() => null)
+    const bridgeResult = await withDeadline(
+      this.bridgeAdapter.getCompetitionForDate(date),
+      this.brokerDeadlineMs
+    ).catch(() => null)
 
     if (
       bridgeResult &&
@@ -76,13 +92,15 @@ export class CompositeScrapingAdapter implements IpoCompetitionFeedAdapter {
 
     // 2. Fall back to direct scraping of brokers (Daishin + Eugene + Mirae + Korea Investment + IBK)
     const [daishinResult, eugeneResult, miraeResult, kisResult, ibkResult] =
-      await Promise.allSettled([
-        this.daishinAdapter.getCompetitionForDate(date),
-        this.eugeneAdapter.getCompetitionForDate(date),
-        this.miraeAdapter.getCompetitionForDate(date),
-        this.koreaInvestAdapter.getCompetitionForDate(date),
-        this.ibkAdapter.getCompetitionForDate(date),
-      ])
+      await Promise.allSettled(
+        [
+          this.daishinAdapter.getCompetitionForDate(date),
+          this.eugeneAdapter.getCompetitionForDate(date),
+          this.miraeAdapter.getCompetitionForDate(date),
+          this.koreaInvestAdapter.getCompetitionForDate(date),
+          this.ibkAdapter.getCompetitionForDate(date),
+        ].map((request) => withDeadline(request, this.brokerDeadlineMs))
+      )
 
     const rawOfferings: IpoCompetitionFeedOffering[] = []
     const sources: string[] = []

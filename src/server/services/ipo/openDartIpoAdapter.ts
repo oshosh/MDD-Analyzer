@@ -21,8 +21,11 @@ const OPEN_DART_API_BASE_URL = 'https://opendart.fss.or.kr/api'
 // OpenDART's disclosure-list endpoint accepts at most a three-month range.
 const DEFAULT_LOOKBACK_DAYS = 90
 const DEFAULT_MAX_PAGES = 40
-const DEFAULT_CONCURRENCY = 4
+const DEFAULT_CONCURRENCY = 6
 const CACHE_TTL_SECONDS = 15 * 60
+// 접수번호(rcept_no)별 증권신고서 내용은 바뀌지 않는다. 정정 신고는 새 접수번호로
+// 들어오므로, 날짜를 넘길 때마다 같은 회사를 다시 조회하지 않도록 길게 캐시한다.
+const SECURITIES_REPORT_CACHE_TTL_SECONDS = 6 * 60 * 60
 const REQUEST_TIMEOUT_MS = 12_000
 
 const DartListItemSchema = z.object({
@@ -185,13 +188,16 @@ function isDartReceiptNumber(value: string): boolean {
   return /^\d{14}$/.test(value)
 }
 
+/**
+ * 공시 목록의 corp_cls·stock_code는 신고 당시가 아니라 조회 시점 값이다.
+ * 청약을 마치고 상장한 회사도 과거 날짜에서 보여야 하므로 여기서는 걸러내지 않고,
+ * 상장사 유상증자는 증권신고서의 모집 방법(slmthn)이 '일반공모'인지로 구분한다.
+ */
 export function isEligibleIpoDisclosure(item: DartListItem): boolean {
-  const stockCode = item.stock_code?.trim() ?? ''
   return (
     isDartCorpCode(item.corp_code) &&
     isDartReceiptNumber(item.rcept_no) &&
     /^\d{8}$/.test(item.rcept_dt) &&
-    stockCode.length === 0 &&
     /증권신고서\s*\(\s*지분증권\s*\)/.test(item.report_nm)
   )
 }
@@ -317,7 +323,7 @@ export class OpenDartIpoAdapter implements IpoCalendarAdapter {
       throw new IpoDataSourceError('IPO date must be a valid ISO date')
     }
 
-    const cacheKey = `ipo:opendart:v1:${date}`
+    const cacheKey = `ipo:opendart:v2:${date}`
     const cached = await this.cache.read<IpoOfferingSnapshot[]>(cacheKey)
     if (cached !== null) return cached
 
@@ -340,7 +346,7 @@ export class OpenDartIpoAdapter implements IpoCalendarAdapter {
 
     if (startDate > endDate) return []
 
-    const cacheKey = `ipo:opendart:disclosures:v1:${startDate}:${endDate}`
+    const cacheKey = `ipo:opendart:disclosures:v2:${startDate}:${endDate}`
     const cached = await this.cache.read<DartListItem[]>(cacheKey)
     if (cached !== null) return cached
 
@@ -412,8 +418,8 @@ export class OpenDartIpoAdapter implements IpoCalendarAdapter {
     const payload = await this.fetchOpenDart('/list.json', {
       bgn_de: startDate.replaceAll('-', ''),
       end_de: endDate.replaceAll('-', ''),
-      corp_cls: 'E',
-      pblntf_ty: 'C',
+      // pblntf_ty를 함께 보내면 OpenDART가 세부 유형 필터를 무시하고 ELS·사채 등
+      // 발행공시 전체(수십 페이지)를 돌려준다. 세부 유형(C001: 지분증권)만 보낸다.
       pblntf_detail_ty: 'C001',
       last_reprt_at: 'Y',
       page_no: String(pageNo),
@@ -429,34 +435,54 @@ export class OpenDartIpoAdapter implements IpoCalendarAdapter {
     return parsed.data
   }
 
-  private async fetchOffering(
-    candidate: DartListItem,
-    requestedDate: string
-  ): Promise<IpoOfferingSnapshot | null> {
-    const endDate = requestedDate < todayKstIso(this.now())
-      ? requestedDate
-      : todayKstIso(this.now())
+  /**
+   * 회사의 최신 증권신고서(접수번호 기준)를 조회한다. 결과는 요청 날짜와 무관하므로
+   * 접수번호별로 캐시해, 달력을 넘길 때 같은 회사를 다시 호출하지 않는다.
+   */
+  private async fetchSecuritiesReport(
+    candidate: DartListItem
+  ): Promise<DartGroup[] | null> {
+    const cacheKey = `ipo:opendart:estk:v2:${candidate.corp_code}:${candidate.rcept_no}`
+    const cached = await this.cache.read<{ group: DartGroup[] | null }>(cacheKey)
+    if (cached !== null) return cached.group
+
+    const filedDate = `${candidate.rcept_dt.slice(0, 4)}-${candidate.rcept_dt.slice(4, 6)}-${candidate.rcept_dt.slice(6, 8)}`
     const payload = await this.fetchOpenDart('/estkRs.json', {
       corp_code: candidate.corp_code,
-      bgn_de: addDays(requestedDate, -365).replaceAll('-', ''),
-      end_de: endDate.replaceAll('-', ''),
+      bgn_de: addDays(filedDate, -365).replaceAll('-', ''),
+      end_de: candidate.rcept_dt,
     })
     const parsed = DartEstkResponseSchema.safeParse(payload)
     if (!parsed.success) {
       throw new IpoDataSourceError('OpenDART securities report is invalid')
     }
 
-    if (parsed.data.status === '013') return null
-    if (parsed.data.status !== '000') {
+    if (parsed.data.status !== '000' && parsed.data.status !== '013') {
       throw new IpoDataSourceError('OpenDART securities report lookup failed')
     }
 
-    const general = firstOf(groupRows(parsed.data.group, '일반사항'))
-    const security = groupRows(parsed.data.group, '증권의종류').find(
+    const group = parsed.data.status === '013' ? null : parsed.data.group
+    await this.cache.write(
+      cacheKey,
+      { group },
+      SECURITIES_REPORT_CACHE_TTL_SECONDS
+    )
+    return group
+  }
+
+  private async fetchOffering(
+    candidate: DartListItem,
+    requestedDate: string
+  ): Promise<IpoOfferingSnapshot | null> {
+    const groups = await this.fetchSecuritiesReport(candidate)
+    if (groups === null) return null
+
+    const general = firstOf(groupRows(groups, '일반사항'))
+    // 신규 상장 공모만 '일반공모'다. 상장사 유상증자는 '주주배정후 실권주 일반공모' 등이다.
+    const security = groupRows(groups, '증권의종류').find(
       (row) => stringValue(row, 'slmthn') === '일반공모'
     )
     if (general === null || security === undefined) return null
-    if (stringValue(general, 'corp_cls') !== 'E') return null
 
     const period = parseDartDateRange(stringValue(general, 'sbd'))
     if (
@@ -478,7 +504,7 @@ export class OpenDartIpoAdapter implements IpoCalendarAdapter {
       fetchedAt
     )
     const competitionSource = createUnavailableCompetitionSource(fetchedAt)
-    const initialBrokers = groupRows(parsed.data.group, '인수인정보')
+    const initialBrokers = groupRows(groups, '인수인정보')
       .map((row, index) =>
         createDartBroker(row, index, candidate.corp_code, competitionSource)
       )
