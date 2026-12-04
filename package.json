@@ -12,7 +12,8 @@
     "format": "prettier --write .",
     "knip": "knip",
     "verify:agent-guidance": "node scripts/verify-agent-guidance.mjs",
-    "verify": "pnpm run verify:agent-guidance && pnpm run typecheck && pnpm test"
+    "verify:claude-guidance": "node scripts/verify-claude-guidance.mjs",
+    "verify": "pnpm run verify:agent-guidance && pnpm run verify:claude-guidance && pnpm run typecheck && pnpm test"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.6",

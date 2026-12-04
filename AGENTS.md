@@ -30,6 +30,11 @@
 `.agents/skills/harness-engineering/SKILL.md`를 사용하여 요구사항을 검증 가능한
 완료 조건과 실행 증적으로 연결하십시오.
 
+Claude Code는 루트 [`CLAUDE.md`](CLAUDE.md)가 같은 원본 규칙을 가져오고,
+`.claude/skills`·`.claude/rules`의 심볼릭 링크와 `.mcp.json`으로 같은 스킬·규칙·MCP
+설정을 사용합니다. 스킬이나 규칙을 추가·이름 변경하면 `.claude/` 링크와
+`CLAUDE.md`의 import도 함께 맞추고 `pnpm run verify:claude-guidance`를 실행하십시오.
+
 `.agents`의 지침을 복제하거나 이동하지 마십시오. 기존 위치를 유지해
 Antigravity 호환성을 보존하고, 이 루트 파일을 통해 Codex도 동일한 지침을
 발견할 수 있게 합니다.
