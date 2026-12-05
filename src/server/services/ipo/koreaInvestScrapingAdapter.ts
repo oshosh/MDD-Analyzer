@@ -3,8 +3,26 @@ import type {
   IpoCompetitionFeedOffering,
   IpoCompetitionFeedResponse,
 } from '@entities/ipo'
-import type { IpoCompetitionFeedAdapter } from './competitionFeedAdapter'
+import {
+  UNKNOWN_DART_CORP_CODE,
+  type IpoCompetitionFeedAdapter,
+} from './competitionFeedAdapter'
 import { normalizeCompanyName } from './daishinScrapingAdapter'
+import {
+  isOverseasAccessBlockedPage,
+  OVERSEAS_ACCESS_BLOCKED_COVERAGE,
+} from './overseasAccessBlock'
+
+const DESKTOP_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+const MOBILE_USER_AGENT =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148'
+
+/** html: 읽은 페이지(실패 시 null), blocked: 해외 IP 차단 안내를 받았는지 */
+interface KisPage {
+  html: string | null
+  blocked: boolean
+}
 
 const KIS_MAIN_URL = process.env.KIS_IPO_MAIN_URL || ''
 const KIS_MOBILE_URL = process.env.KIS_IPO_MOBILE_URL || ''
@@ -218,11 +236,18 @@ export class KoreaInvestScrapingAdapter implements IpoCompetitionFeedAdapter {
     const fetchedAt = this.now().toISOString()
 
     // 1. Fetch live cards from Main.jsp, mobile index, and desktop table
-    const [mainCards, mobileCards, desktopRows] = await Promise.all([
-      this.fetchMainCards(),
-      this.fetchMobileCards(),
-      this.fetchDesktopRows(),
+    const [mainPage, mobilePage, desktopPage] = await Promise.all([
+      this.fetchPage(KIS_MAIN_URL, DESKTOP_USER_AGENT),
+      this.fetchPage(KIS_MOBILE_URL, MOBILE_USER_AGENT),
+      this.fetchPage(KIS_DESKTOP_URL, DESKTOP_USER_AGENT),
     ])
+    const mainCards = mainPage.html ? parseKoreaInvestMainCards(mainPage.html) : []
+    const mobileCards = mobilePage.html
+      ? parseKoreaInvestMobileCards(mobilePage.html)
+      : []
+    const desktopRows = desktopPage.html
+      ? parseKoreaInvestDesktopTable(desktopPage.html)
+      : []
 
     // Merge cards (mainCards take precedence for real-time competition rates)
     const cardMap = new Map<string, KisMobileIpoCard>()
@@ -235,6 +260,9 @@ export class KoreaInvestScrapingAdapter implements IpoCompetitionFeedAdapter {
     const combinedCards = Array.from(cardMap.values())
 
     if (combinedCards.length === 0 && desktopRows.length === 0) {
+      if ([mainPage, mobilePage, desktopPage].some((page) => page.blocked)) {
+        return this.buildEmptyResponse(fetchedAt, OVERSEAS_ACCESS_BLOCKED_COVERAGE)
+      }
       return this.buildEmptyResponse(
         fetchedAt,
         '한국투자증권에서 현재 진행 중인 공모주 청약 일정이 없습니다.'
@@ -305,7 +333,7 @@ export class KoreaInvestScrapingAdapter implements IpoCompetitionFeedAdapter {
       }
 
       offerings.push({
-        dartCorpCode: '00000000',
+        dartCorpCode: UNKNOWN_DART_CORP_CODE,
         companyName: card.name,
         offeringKind: 'ipo',
         listingDate: null,
@@ -369,7 +397,7 @@ export class KoreaInvestScrapingAdapter implements IpoCompetitionFeedAdapter {
       }
 
       offerings.push({
-        dartCorpCode: '00000000',
+        dartCorpCode: UNKNOWN_DART_CORP_CODE,
         companyName: row.name,
         offeringKind: 'ipo',
         listingDate: null,
@@ -398,69 +426,23 @@ export class KoreaInvestScrapingAdapter implements IpoCompetitionFeedAdapter {
     }
   }
 
-  private async fetchMainCards(): Promise<KisMobileIpoCard[]> {
-    if (!KIS_MAIN_URL) return []
+  private async fetchPage(url: string, userAgent: string): Promise<KisPage> {
+    if (!url) return { html: null, blocked: false }
     try {
-      const res = await this.fetcher(KIS_MAIN_URL, {
+      const res = await this.fetcher(url, {
         headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+          'User-Agent': userAgent,
           Accept:
             'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       })
-
-      if (!res.ok) return []
-
       const html = await res.text()
-      return parseKoreaInvestMainCards(html)
+      // 한국투자증권은 해외 IP에 HTTP 403과 '해외 접속 제한 안내' 페이지를 돌려준다.
+      if (isOverseasAccessBlockedPage(html)) return { html: null, blocked: true }
+      return { html: res.ok ? html : null, blocked: false }
     } catch {
-      return []
-    }
-  }
-
-  private async fetchMobileCards(): Promise<KisMobileIpoCard[]> {
-    if (!KIS_MOBILE_URL) return []
-    try {
-      const res = await this.fetcher(KIS_MOBILE_URL, {
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
-          Accept:
-            'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        },
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      })
-
-      if (!res.ok) return []
-
-      const html = await res.text()
-      return parseKoreaInvestMobileCards(html)
-    } catch {
-      return []
-    }
-  }
-
-  private async fetchDesktopRows(): Promise<KisDesktopIpoRow[]> {
-    if (!KIS_DESKTOP_URL) return []
-    try {
-      const res = await this.fetcher(KIS_DESKTOP_URL, {
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-          Accept:
-            'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        },
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      })
-
-      if (!res.ok) return []
-
-      const html = await res.text()
-      return parseKoreaInvestDesktopTable(html)
-    } catch {
-      return []
+      return { html: null, blocked: false }
     }
   }
 

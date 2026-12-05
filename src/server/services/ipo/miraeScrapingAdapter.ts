@@ -3,7 +3,10 @@ import type {
   IpoCompetitionFeedOffering,
   IpoCompetitionFeedResponse,
 } from '@entities/ipo'
-import type { IpoCompetitionFeedAdapter } from './competitionFeedAdapter'
+import {
+  UNKNOWN_DART_CORP_CODE,
+  type IpoCompetitionFeedAdapter,
+} from './competitionFeedAdapter'
 import { normalizeCompanyName } from './daishinScrapingAdapter'
 
 const MIRAE_JSON_URL = process.env.MIRAE_IPO_JSON_URL || ''
@@ -211,6 +214,44 @@ export function parseMiraeJsonItems(json: unknown): MiraeActiveOffering[] {
 }
 
 
+interface MiraeOfferingDetail {
+  applicantCount: number | null
+  proportionalRatio: number | null
+  totalRatio: number | null
+  totalDeposit: number | null
+  underwritingShares: number | null
+  minSubscriptionShares: number | null
+  generalMaxShares: number | null
+  preferentialMaxShares: number | null
+}
+
+function isMiraeGridResponse(json: unknown): boolean {
+  return (
+    typeof json === 'object' &&
+    json !== null &&
+    'GRID' in json &&
+    Array.isArray(json.GRID)
+  )
+}
+
+/** p01.json의 일반·우대 한도를 쓰고, 상세가 없으면 목록의 최고청약한도만 쓴다. */
+function buildMiraeLimits(
+  detail: MiraeOfferingDetail | null,
+  listMaxShares: number | null
+): IpoCompetitionFeedBroker['limits'] {
+  const limits: IpoCompetitionFeedBroker['limits'] = []
+  if (detail?.generalMaxShares) {
+    limits.push({ id: 'mirae-limit-general', label: '일반', maxShares: detail.generalMaxShares })
+  }
+  if (detail?.preferentialMaxShares) {
+    limits.push({ id: 'mirae-limit-preferential', label: '우대', maxShares: detail.preferentialMaxShares })
+  }
+  if (limits.length === 0 && listMaxShares) {
+    limits.push({ id: 'mirae-limit-1', label: '최고청약한도', maxShares: listMaxShares })
+  }
+  return limits
+}
+
 export function decodeHtmlBuffer(buffer: ArrayBuffer): string {
   const utf8 = new TextDecoder('utf-8').decode(buffer)
   if (!utf8.includes('\uFFFD')) {
@@ -235,9 +276,18 @@ export class MiraeScrapingAdapter implements IpoCompetitionFeedAdapter {
 
     // 1. Try modern mobile JSON endpoint first
     const jsonList = await this.fetchJsonOfferings(date)
-    const jsonMatched = jsonList.filter(
-      (item) => (item.startDate <= date && date <= item.endDate) || (!item.startDate && !item.endDate)
+    const jsonMatched = (jsonList ?? []).filter(
+      (item) => item.startDate <= date && date <= item.endDate
     )
+
+    // JSON이 정상 응답했는데 해당 날짜 종목이 없으면 미래에셋이 그날 청약을 받지 않는 것이다.
+    // 데스크톱 페이지까지 다시 부르지 않는다.
+    if (jsonList !== null && jsonMatched.length === 0) {
+      return this.buildEmptyResponse(
+        fetchedAt,
+        `미래에셋증권이 ${date}에 청약을 받는 공모주가 없습니다.`
+      )
+    }
 
     if (jsonMatched.length > 0) {
       const offerings: IpoCompetitionFeedOffering[] = await Promise.all(
@@ -274,18 +324,10 @@ export class MiraeScrapingAdapter implements IpoCompetitionFeedAdapter {
             estimatedOneShareDeposit: null,
             expectedFinalOneShareDeposit: null,
             applicationFee: 2000,
-            minSubscriptionShares: 10,
+            minSubscriptionShares: detail?.minSubscriptionShares ?? 10,
             subscriptionUnitShares: 10,
             subscriptionUnitTiers: [],
-            limits: item.maxLimitShares
-              ? [
-                  {
-                    id: 'mirae-limit-1',
-                    label: '최고청약한도',
-                    maxShares: item.maxLimitShares,
-                  },
-                ]
-              : [],
+            limits: buildMiraeLimits(detail, item.maxLimitShares ?? null),
             onlineSubscriptionNote: '온라인 청약 수수료 2,000원 (우대등급 무료)',
             competitionRatioKind: 'broker-proportional',
             proportionalAllocationRoundingRule: null,
@@ -300,7 +342,7 @@ export class MiraeScrapingAdapter implements IpoCompetitionFeedAdapter {
           }
 
           return {
-            dartCorpCode: item.turn ? item.turn.padStart(8, '0') : '00000000',
+            dartCorpCode: UNKNOWN_DART_CORP_CODE,
             companyName: item.name,
             offeringKind: item.bsnm === '실권주' ? 'rights' : 'ipo',
             listingDate: item.listingDate ?? null,
@@ -393,7 +435,7 @@ export class MiraeScrapingAdapter implements IpoCompetitionFeedAdapter {
       }
 
       offerings.push({
-        dartCorpCode: item.turn ? item.turn.padStart(8, '0') : '00000000',
+        dartCorpCode: UNKNOWN_DART_CORP_CODE,
         companyName: item.name,
         offeringKind: item.bsnm === '실권주' ? 'rights' : 'ipo',
         listingDate: null,
@@ -422,8 +464,11 @@ export class MiraeScrapingAdapter implements IpoCompetitionFeedAdapter {
     }
   }
 
-  private async fetchJsonOfferings(date: string): Promise<MiraeActiveOffering[]> {
-    if (!MIRAE_JSON_URL) return []
+  /** 응답을 받지 못하면 null, 받았지만 종목이 없으면 빈 배열을 돌려준다. */
+  private async fetchJsonOfferings(
+    date: string
+  ): Promise<MiraeActiveOffering[] | null> {
+    if (!MIRAE_JSON_URL) return null
     try {
       const d = new Date(date)
       const startDateStr = isNaN(d.getTime())
@@ -460,24 +505,19 @@ export class MiraeScrapingAdapter implements IpoCompetitionFeedAdapter {
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       })
 
-      if (!res.ok) return []
+      if (!res.ok) return null
       const json: unknown = await res.json().catch(() => null)
+      if (!isMiraeGridResponse(json)) return null
       return parseMiraeJsonItems(json)
     } catch {
-      return []
+      return null
     }
   }
 
   private async fetchDetailJson(
     item: MiraeActiveOffering,
     date: string
-  ): Promise<{
-    applicantCount: number | null
-    proportionalRatio: number | null
-    totalRatio: number | null
-    totalDeposit: number | null
-    underwritingShares: number | null
-  } | null> {
+  ): Promise<MiraeOfferingDetail | null> {
     if (!item.itmNo || !MIRAE_DETAIL_JSON_URL) return null
     try {
       const d = new Date(date)
@@ -519,6 +559,9 @@ export class MiraeScrapingAdapter implements IpoCompetitionFeedAdapter {
           prptn_cpt_r?: string
           al_cpt_r?: string
           now_ofr_a?: string
+          min_apy_sc?: string
+          gnrl_max_apy_sc?: string
+          prvg_max_apy_sc?: string
         }
       } | null
 
@@ -530,6 +573,10 @@ export class MiraeScrapingAdapter implements IpoCompetitionFeedAdapter {
       const totRatio = parseFloat(obj.al_cpt_r?.replace(/,/g, '') ?? '')
       const totDep = parseFloat(obj.now_ofr_a?.replace(/,/g, '') ?? '')
       const underShares = parseFloat(obj.isu_q?.replace(/,/g, '') ?? '')
+      const positiveInteger = (raw?: string): number | null => {
+        const value = parseInt(raw?.replace(/,/g, '') ?? '', 10)
+        return Number.isFinite(value) && value > 0 ? value : null
+      }
 
       return {
         applicantCount: Number.isFinite(appCount) && appCount > 0 ? appCount : null,
@@ -537,6 +584,9 @@ export class MiraeScrapingAdapter implements IpoCompetitionFeedAdapter {
         totalRatio: Number.isFinite(totRatio) && totRatio > 0 ? totRatio : null,
         totalDeposit: Number.isFinite(totDep) && totDep > 0 ? totDep : null,
         underwritingShares: Number.isFinite(underShares) && underShares > 0 ? underShares : null,
+        minSubscriptionShares: positiveInteger(obj.min_apy_sc),
+        generalMaxShares: positiveInteger(obj.gnrl_max_apy_sc),
+        preferentialMaxShares: positiveInteger(obj.prvg_max_apy_sc),
       }
     } catch {
       return null

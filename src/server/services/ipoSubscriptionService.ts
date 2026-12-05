@@ -9,6 +9,7 @@ import {
   type IpoSubscriptionResponse,
 } from '@entities/ipo'
 import {
+  UNKNOWN_DART_CORP_CODE,
   type IpoCompetitionFeedAdapter,
 } from './ipo/competitionFeedAdapter'
 import { CompositeScrapingAdapter } from './ipo/compositeScrapingAdapter'
@@ -37,6 +38,44 @@ function unavailableForOffering(source: IpoDataSource): IpoDataSource {
 
 export function canonicalBrokerBaseName(name: string): string {
   return name.replace(/(?:주식회사|투자증권|증권)/g, '').trim()
+}
+
+const MIN_PREFIX_MATCH_LENGTH = 2
+
+function isNamePrefixPair(a: string, b: string): boolean {
+  if (a.length < MIN_PREFIX_MATCH_LENGTH || b.length < MIN_PREFIX_MATCH_LENGTH) {
+    return false
+  }
+  return a.startsWith(b) || b.startsWith(a)
+}
+
+/**
+ * DART 회사명과 증권사 표기가 다를 수 있다(예: DART '엘리스', 미래에셋 '엘리스그룹').
+ * 정확히 같은 이름이 없을 때만, 같은 날짜 결과 안에서 한쪽 이름이 다른 쪽으로 시작하고
+ * 양쪽 모두 그 짝이 하나뿐인 경우에 연결한다. 후보가 둘 이상이면 연결하지 않는다.
+ */
+export function findFeedOfferingByName(
+  dartName: string,
+  dartNames: string[],
+  feedOfferings: IpoCompetitionFeedOffering[]
+): IpoCompetitionFeedOffering | undefined {
+  const target = normalizeCompanyName(dartName)
+  const named = feedOfferings.filter((offering) => Boolean(offering.companyName))
+  const exact = named.find(
+    (offering) => normalizeCompanyName(offering.companyName) === target
+  )
+  if (exact) return exact
+
+  const prefixMatches = named.filter((offering) =>
+    isNamePrefixPair(normalizeCompanyName(offering.companyName), target)
+  )
+  if (prefixMatches.length !== 1) return undefined
+
+  const feedName = normalizeCompanyName(prefixMatches[0].companyName)
+  const competingDartNames = dartNames
+    .map((name) => normalizeCompanyName(name))
+    .filter((name) => name === feedName || isNamePrefixPair(name, feedName))
+  return competingDartNames.length === 1 ? prefixMatches[0] : undefined
 }
 
 function matchesBroker(
@@ -379,38 +418,27 @@ export function createIpoSubscriptionService(
         competitionAdapter.getCompetitionForDate(date),
       ])
       const feedByCorpCode = new Map(
-        competition.offerings.map((offering) => [
-          offering.dartCorpCode,
-          offering,
-        ])
-      )
-      const feedByName = new Map(
         competition.offerings
-          .filter((offering) => Boolean(offering.companyName))
-          .map((offering) => [
-            normalizeCompanyName(offering.companyName!),
-            offering,
-          ])
+          .filter((offering) => offering.dartCorpCode !== UNKNOWN_DART_CORP_CODE)
+          .map((offering) => [offering.dartCorpCode, offering])
       )
+      const dartNames = dartOfferings.map((offering) => offering.name)
+      let hasMatchedLiveFeed = false
       const offerings = dartOfferings.map((offering) => {
         const matchedFeed =
           feedByCorpCode.get(offering.dartCorpCode) ??
-          feedByName.get(normalizeCompanyName(offering.name))
-        return mergeOffering(offering, matchedFeed, competition.source)
+          findFeedOfferingByName(offering.name, dartNames, competition.offerings)
+        const merged = mergeOffering(offering, matchedFeed, competition.source)
+        if (
+          matchedFeed &&
+          merged.competitionSource.dataKind === 'broker-direct' &&
+          (merged.competitionSource.status === 'provisional' ||
+            merged.competitionSource.status === 'final')
+        ) {
+          hasMatchedLiveFeed = true
+        }
+        return merged
       })
-      const hasMatchedLiveFeed = offerings.some(
-        (offering) =>
-          offering.competitionSource.dataKind === 'broker-direct' &&
-          (offering.competitionSource.status === 'provisional' ||
-            offering.competitionSource.status === 'final') &&
-          competition.offerings.some(
-            (feedOffering) =>
-              feedOffering.dartCorpCode === offering.dartCorpCode ||
-              (feedOffering.companyName &&
-                normalizeCompanyName(feedOffering.companyName) ===
-                  normalizeCompanyName(offering.name))
-          )
-      )
       const generatedAt = now().toISOString()
       const response = {
         requestedDate: date,
