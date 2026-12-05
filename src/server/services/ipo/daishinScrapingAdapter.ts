@@ -3,7 +3,10 @@ import type {
   IpoCompetitionFeedResponse,
   IpoDataSource,
 } from '@entities/ipo'
-import type { IpoCompetitionFeedAdapter } from './competitionFeedAdapter'
+import {
+  UNKNOWN_DART_CORP_CODE,
+  type IpoCompetitionFeedAdapter,
+} from './competitionFeedAdapter'
 import {
   isOverseasAccessBlockedPage,
   OVERSEAS_ACCESS_BLOCKED_COVERAGE,
@@ -297,7 +300,7 @@ export class DaishinScrapingAdapter implements IpoCompetitionFeedAdapter {
       // Group rows by company name (in case there are duplicates)
       // Each row becomes one offering with Daishin as the single broker
       const offerings = rows.map((row) => ({
-        dartCorpCode: row.sno.padStart(8, '0'),
+        dartCorpCode: UNKNOWN_DART_CORP_CODE,
         companyName: row.name,
         offerPrice: row.offerPrice > 0 ? row.offerPrice : null,
         offeringKind: 'ipo' as const,

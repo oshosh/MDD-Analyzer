@@ -241,7 +241,7 @@ describe('Daishin Scraping Adapter', () => {
 
       const result = await adapter.getCompetitionForDate('2026-09-15')
       const deoksan = result.offerings.find((o) =>
-        o.dartCorpCode.includes('3575')
+        o.companyName?.includes('덕산넵코어스')
       )
       expect(deoksan).toBeDefined()
       expect(deoksan!.brokers[0].currentTotalCompetitionRatio).toBeNull()

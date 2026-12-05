@@ -202,6 +202,18 @@ export function isEligibleIpoDisclosure(item: DartListItem): boolean {
   )
 }
 
+/**
+ * 증권신고서를 낸 뒤 공모를 철회하면 같은 회사로 '철회신고서'가 접수된다.
+ * 철회 이후에 증권신고서를 다시 내지 않았다면 그 공모는 청약이 열리지 않는다.
+ */
+export function isWithdrawalDisclosure(item: DartListItem): boolean {
+  return (
+    isDartCorpCode(item.corp_code) &&
+    isDartReceiptNumber(item.rcept_no) &&
+    item.report_nm.includes('철회신고서')
+  )
+}
+
 function classifyOffering(name: string): IpoOfferingKind {
   return /기업인수목적|스팩/.test(name) ? 'spac' : 'ipo'
 }
@@ -323,7 +335,7 @@ export class OpenDartIpoAdapter implements IpoCalendarAdapter {
       throw new IpoDataSourceError('IPO date must be a valid ISO date')
     }
 
-    const cacheKey = `ipo:opendart:v2:${date}`
+    const cacheKey = `ipo:opendart:v3:${date}`
     const cached = await this.cache.read<IpoOfferingSnapshot[]>(cacheKey)
     if (cached !== null) return cached
 
@@ -346,7 +358,7 @@ export class OpenDartIpoAdapter implements IpoCalendarAdapter {
 
     if (startDate > endDate) return []
 
-    const cacheKey = `ipo:opendart:disclosures:v2:${startDate}:${endDate}`
+    const cacheKey = `ipo:opendart:disclosures:v3:${startDate}:${endDate}`
     const cached = await this.cache.read<DartListItem[]>(cacheKey)
     if (cached !== null) return cached
 
@@ -367,14 +379,22 @@ export class OpenDartIpoAdapter implements IpoCalendarAdapter {
       async (pageNo) => this.fetchDisclosurePage(startDate, endDate, pageNo)
     )
     const pages = [firstPage, ...otherPages]
-    const candidates = pages.flatMap((page) => {
+    const disclosures = pages.flatMap((page) => {
       if (page.status === '013') return []
       if (page.status !== '000') {
         throw new IpoDataSourceError('OpenDART disclosure search failed')
       }
 
-      return page.list.filter((item) => isEligibleIpoDisclosure(item))
+      return page.list
     })
+    const candidates = disclosures.filter((item) => isEligibleIpoDisclosure(item))
+    const latestWithdrawalByCorpCode = new Map<string, string>()
+    for (const item of disclosures.filter(isWithdrawalDisclosure)) {
+      const existing = latestWithdrawalByCorpCode.get(item.corp_code)
+      if (!existing || item.rcept_no > existing) {
+        latestWithdrawalByCorpCode.set(item.corp_code, item.rcept_no)
+      }
+    }
 
     const latestByCorpCode = new Map<string, DartListItem>()
     for (const candidate of candidates) {
@@ -384,7 +404,12 @@ export class OpenDartIpoAdapter implements IpoCalendarAdapter {
       }
     }
 
-    const normalizedCandidates = [...latestByCorpCode.values()]
+    const normalizedCandidates = [...latestByCorpCode.values()].filter(
+      (candidate) => {
+        const withdrawnAt = latestWithdrawalByCorpCode.get(candidate.corp_code)
+        return withdrawnAt === undefined || withdrawnAt < candidate.rcept_no
+      }
+    )
     await this.cache.write(cacheKey, normalizedCandidates, CACHE_TTL_SECONDS)
     return normalizedCandidates
   }

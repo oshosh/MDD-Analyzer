@@ -4,7 +4,11 @@ import type {
   IpoCompetitionFeedResponse,
   IpoDataSource,
 } from '@entities/ipo'
-import type { IpoCompetitionFeedAdapter } from './competitionFeedAdapter'
+import { todayKstIso } from '@shared/lib/date'
+import {
+  UNKNOWN_DART_CORP_CODE,
+  type IpoCompetitionFeedAdapter,
+} from './competitionFeedAdapter'
 import { normalizeCompanyName } from './daishinScrapingAdapter'
 
 const EUGENE_LIST_URL = process.env.EUGENE_IPO_LIST_URL || ''
@@ -223,9 +227,60 @@ export interface EugeneScrapingAdapterOptions {
   now?: () => Date
 }
 
+// 유진 청약 목록의 구분값(option title). 020 구주주청약, 030 실권주 일반공모,
+// 050 회사채이며, DART 일정과 맞추는 대상은 공모주(040)뿐이다.
+const EUGENE_IPO_GUBUN = '040'
+const DETAIL_CONCURRENCY = 4
+const REQUEST_TIMEOUT_MS = 5_000
+// 청약이 끝난 종목의 최종 경쟁률은 바뀌지 않으므로 오래 재사용한다.
+const FINISHED_DETAIL_TTL_MS = 6 * 60 * 60 * 1000
+const BROWSER_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+
+/**
+ * 목록에는 청약일이 없어서 날짜에 맞는 종목을 고르려면 상세를 열어야 한다.
+ * 목록 코드의 앞 4자리는 청약 연도이므로(예: 2026911), 요청 연도와 전년도
+ * 공모주만 상세를 조회한다. 연말에 등록돼 이듬해 1월에 청약하는 경우를 위해 전년도를 포함한다.
+ */
+export function selectEugeneIpoOptionsForDate(
+  options: EugeneOption[],
+  date: string
+): EugeneOption[] {
+  const year = Number(date.slice(0, 4))
+  const years = new Set([String(year), String(year - 1)])
+  return options.filter(
+    (option) =>
+      option.gubun === EUGENE_IPO_GUBUN && years.has(option.code.slice(0, 4))
+  )
+}
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  mapper: (item: T) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = new Array(items.length)
+  let nextIndex = 0
+  async function worker(): Promise<void> {
+    while (nextIndex < items.length) {
+      const index = nextIndex
+      nextIndex += 1
+      results[index] = await mapper(items[index])
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, items.length) }, () => worker())
+  )
+  return results
+}
+
 export class EugeneScrapingAdapter implements IpoCompetitionFeedAdapter {
   private readonly fetcher: Fetcher
   private readonly now: () => Date
+  private readonly finishedDetails = new Map<
+    string,
+    { expiresAt: number; detail: EugeneCompetitionDetail }
+  >()
 
   constructor(options: EugeneScrapingAdapterOptions = {}) {
     this.fetcher = options.fetcher ?? fetch
@@ -233,9 +288,8 @@ export class EugeneScrapingAdapter implements IpoCompetitionFeedAdapter {
   }
 
   async getCompetitionForDate(
-    _date: string
+    date: string
   ): Promise<IpoCompetitionFeedResponse> {
-    void _date
     const fetchedAt = this.now().toISOString()
 
     if (!EUGENE_LIST_URL || !EUGENE_SEARCH_URL) {
@@ -245,15 +299,15 @@ export class EugeneScrapingAdapter implements IpoCompetitionFeedAdapter {
       )
     }
 
+    let options: EugeneOption[]
     try {
-      // 1. Get options list
       const listRes = await this.fetcher(EUGENE_LIST_URL, {
         headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          'User-Agent': BROWSER_USER_AGENT,
           Accept: 'text/html',
           'Accept-Language': 'ko-KR,ko;q=0.9',
         },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       })
 
       if (!listRes.ok) {
@@ -263,83 +317,97 @@ export class EugeneScrapingAdapter implements IpoCompetitionFeedAdapter {
         )
       }
 
-      const listHtml = await listRes.text()
-      const options = parseEugeneSelectOptions(listHtml)
-
-      if (options.length === 0) {
-        return {
-          source: createEugeneSource(
-            fetchedAt,
-            'provisional',
-            '유진투자증권 공모주 청약 목록이 비어 있습니다.'
-          ),
-          offerings: [],
-        }
-      }
-
-      // Check top active options (latest 3)
-      const topOptions = options.slice(0, 3)
-      const details: EugeneCompetitionDetail[] = []
-
-      for (const opt of topOptions) {
-        try {
-          const body = new URLSearchParams({
-            input01: opt.code,
-            gubunvalue: opt.gubun,
-          })
-
-          const searchRes = await this.fetcher(EUGENE_SEARCH_URL, {
-            method: 'POST',
-            headers: {
-              'User-Agent':
-                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-              Accept: 'text/html',
-              'Content-Type': 'application/x-www-form-urlencoded',
-              Referer: EUGENE_LIST_URL,
-            },
-            body: body.toString(),
-          })
-
-          if (searchRes.ok) {
-            const searchHtml = await searchRes.text()
-            const detail = parseEugeneDetailTable(searchHtml, opt)
-            if (detail) {
-              details.push(detail)
-            }
-          }
-        } catch {
-          // ignore single item fetch error
-        }
-      }
-
-      const source = createEugeneSource(
-        fetchedAt,
-        'provisional',
-        `유진투자증권 공모주 경쟁률 페이지에서 ${details.length}건의 데이터를 수집했습니다.`
-      )
-
-      const offerings: IpoCompetitionFeedOffering[] = details.map((det) => ({
-        dartCorpCode: det.code.padStart(8, '0'),
-        companyName: det.name,
-        offerPrice: det.offerPrice > 0 ? det.offerPrice : null,
-        offeringKind: 'ipo' as const,
-        depositRate: 0.5,
-        listingDate: det.listingDate || null,
-        subscriptionOpenAt: det.startDate || null,
-        subscriptionCloseAt: det.endDate || null,
-        expectedFinalDeposit: null,
-        expectedFinalOneShareCost: null,
-        marketPrice: null,
-        disparityRate: null,
-        brokers: [detailToBroker(det, source)],
-      }))
-
-      return { source, offerings }
+      options = parseEugeneSelectOptions(await listRes.text())
     } catch {
       return this.delayedResponse(
         fetchedAt,
         '유진투자증권 페이지 연결에 실패했습니다.'
       )
+    }
+
+    const candidates = selectEugeneIpoOptionsForDate(options, date)
+    const results = await mapWithConcurrency(
+      candidates,
+      DETAIL_CONCURRENCY,
+      (option) => this.fetchDetail(option)
+    )
+    const fetchedDetails = results.filter(
+      (detail): detail is EugeneCompetitionDetail => detail !== null
+    )
+    const details = fetchedDetails.filter(
+      (detail) => detail.startDate <= date && date <= detail.endDate
+    )
+
+    if (candidates.length > 0 && fetchedDetails.length === 0) {
+      return this.delayedResponse(
+        fetchedAt,
+        '유진투자증권 공모주 상세 페이지를 읽지 못했습니다.'
+      )
+    }
+
+    const source = createEugeneSource(
+      fetchedAt,
+      details.length > 0 ? 'provisional' : 'unavailable',
+      details.length > 0
+        ? `유진투자증권 공모주 경쟁률 페이지에서 ${details.length}건의 데이터를 수집했습니다.`
+        : `유진투자증권이 ${date}에 청약을 받는 공모주가 없습니다.`
+    )
+
+    const offerings: IpoCompetitionFeedOffering[] = details.map((det) => ({
+      dartCorpCode: UNKNOWN_DART_CORP_CODE,
+      companyName: det.name,
+      offerPrice: det.offerPrice > 0 ? det.offerPrice : null,
+      offeringKind: 'ipo' as const,
+      depositRate: 0.5,
+      listingDate: det.listingDate || null,
+      subscriptionOpenAt: det.startDate || null,
+      subscriptionCloseAt: det.endDate || null,
+      expectedFinalDeposit: null,
+      expectedFinalOneShareCost: null,
+      marketPrice: null,
+      disparityRate: null,
+      brokers: [detailToBroker(det, source)],
+    }))
+
+    return { source, offerings }
+  }
+
+  private async fetchDetail(
+    option: EugeneOption
+  ): Promise<EugeneCompetitionDetail | null> {
+    const currentTime = this.now().getTime()
+    const cached = this.finishedDetails.get(option.code)
+    if (cached && cached.expiresAt > currentTime) return cached.detail
+
+    try {
+      const searchRes = await this.fetcher(EUGENE_SEARCH_URL, {
+        method: 'POST',
+        headers: {
+          'User-Agent': BROWSER_USER_AGENT,
+          Accept: 'text/html',
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Referer: EUGENE_LIST_URL,
+        },
+        body: new URLSearchParams({
+          input01: option.code,
+          gubunvalue: option.gubun,
+        }).toString(),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      })
+      if (!searchRes.ok) return null
+
+      const detail = parseEugeneDetailTable(await searchRes.text(), option)
+      if (!detail?.startDate || !detail.endDate) return null
+
+      if (detail.endDate < todayKstIso(this.now())) {
+        this.finishedDetails.set(option.code, {
+          expiresAt: currentTime + FINISHED_DETAIL_TTL_MS,
+          detail,
+        })
+      }
+      return detail
+    } catch {
+      return null
     }
   }
 

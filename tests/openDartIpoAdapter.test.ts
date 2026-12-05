@@ -247,6 +247,42 @@ describe('OpenDART IPO adapter', () => {
     expect(offerings.map((offering) => offering.name)).toEqual(['빅웨이브로보틱스'])
   })
 
+  it('drops an offering withdrawn after its registration statement, but keeps a refiled one', async () => {
+    const offering = disclosureResponse.list[0]
+    function adapterWith(list: (typeof disclosureResponse)['list']) {
+      return new OpenDartIpoAdapter({
+        apiKey: 'test-key',
+        cache: noCache,
+        now: () => new Date('2026-09-15T01:00:00.000Z'),
+        fetcher: async (url) => {
+          const path = new URL(url).pathname
+          if (path.endsWith('/list.json')) return jsonResponse({ ...disclosureResponse, list })
+          if (path.endsWith('/document.xml')) return new Response(null, { status: 404 })
+          return jsonResponse(securitiesResponse)
+        },
+      })
+    }
+    // 2026-11-17 에스에프씨처럼 증권신고서 뒤에 철회신고서가 접수된 경우
+    const withdrawal = {
+      ...offering,
+      report_nm: '철회신고서',
+      rcept_no: '20260914000500',
+    }
+    const refiled = {
+      ...offering,
+      report_nm: '증권신고서(지분증권)',
+      rcept_no: '20260914000600',
+    }
+
+    const withdrawn = await adapterWith([withdrawal, offering]).getOfferingsForDate('2026-09-15')
+    const resubmitted = await adapterWith([refiled, withdrawal, offering]).getOfferingsForDate(
+      '2026-09-15'
+    )
+
+    expect(withdrawn).toEqual([])
+    expect(resubmitted.map((item) => item.name)).toEqual(['빅웨이브로보틱스'])
+  })
+
   it('reuses each securities report when moving across calendar dates', async () => {
     const requests: URL[] = []
     const adapter = new OpenDartIpoAdapter({
