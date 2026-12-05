@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { UNKNOWN_DART_CORP_CODE } from '../src/server/services/ipo/competitionFeedAdapter'
 import { IbkScrapingAdapter } from '../src/server/services/ipo/ibkScrapingAdapter'
 import { MOCK_IBK_IPO_TRANSACTION_CODE } from './fixtures/ipoAdapterEnv'
 
@@ -80,7 +81,8 @@ describe('IbkScrapingAdapter', () => {
 
     const offering = result.offerings[0]
     expect(offering.companyName).toBe('브릴스')
-    expect(offering.dartCorpCode).toBe('468670')
+    // IBK 응답의 종목번호는 DART 고유번호가 아니므로 회사명으로만 공시와 연결한다.
+    expect(offering.dartCorpCode).toBe(UNKNOWN_DART_CORP_CODE)
     expect(offering.offerPrice).toBe(19500)
     expect(offering.listingDate).toBe('2026-10-01')
 

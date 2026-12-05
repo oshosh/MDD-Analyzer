@@ -4,6 +4,7 @@ import {
   type IpoCompetitionFeedResponse,
   type IpoDataSource,
 } from '@entities/ipo'
+import { UNKNOWN_DART_CORP_CODE } from './competitionFeedAdapter'
 import { IpoDataSourceError } from './errors'
 import {
   isOverseasAccessBlockedPage,
@@ -189,7 +190,6 @@ export class IbkScrapingAdapter {
   ): IpoCompetitionFeedOffering {
     const rawName = item.zIsuNm ?? ''
     const cleanName = rawName.trim()
-    const stockCode = item.zAppyIsuNo ?? item.zAppyIsuNo2 ?? ''
 
     const offerPrice = parseInt((item.dFltnPrc ?? '').replace(/,/g, ''), 10) || null
     const totalCompetitionRate = parseFloat(item.dAllCmpetRat ?? item.dGnrlCmpetRat ?? '0') || null
@@ -276,7 +276,7 @@ export class IbkScrapingAdapter {
     }
 
     return {
-      dartCorpCode: stockCode,
+      dartCorpCode: UNKNOWN_DART_CORP_CODE,
       companyName: cleanName,
       offerPrice,
       depositRate: 0.5,

@@ -4,6 +4,7 @@ import {
   parseMiraeActiveOfferings,
   parseMiraeRatePopup,
 } from '@/server/services/ipo/miraeScrapingAdapter'
+import { UNKNOWN_DART_CORP_CODE } from '@/server/services/ipo/competitionFeedAdapter'
 import { IPO_ADAPTER_TEST_ENV } from './fixtures/ipoAdapterEnv'
 
 const sampleActiveHtml = `
@@ -173,5 +174,85 @@ describe('miraeScrapingAdapter', () => {
     expect(broker.currentTotalCompetitionRatio).toBe(1327.84) // 종합경쟁률!
     expect(broker.currentEqualExpectedAllocation).toBe(0.61) // 98000 / 161196
     expect(broker.currentTotalDeposit).toBe(4684622040000) // 총증거금!
+  })
+
+  // 2026-12-05 미래에셋 p01.json 실제 응답(엘리스그룹)에서 가져온 필드.
+  const ELICE_A01_JSON = {
+    GRID: [
+      {
+        itm_nm: '엘리스그룹',
+        itm_no: 'A0158S0',
+        pbpr: '90500',
+        apy_cpt_r: '408.76228623',
+        pbff_sc: '444400',
+        max_apy_sc: '44000',
+        apy_strt_dt: '20261007',
+        apy_end_dt: '20261008',
+        rfnd_dt: '20261013',
+        lstg_dt: '20261020',
+        apy_fin_tp_nm: '청약완료',
+        pbff_pcd: '01',
+        apy_yr: '2026',
+        apy_itm_srno: '1',
+      },
+    ],
+  }
+  const ELICE_P01_JSON = {
+    targetObj: {
+      isu_q: '444400',
+      gnrl_cs_apy_acq: '229879',
+      prptn_cpt_r: '817.52457246',
+      al_cpt_r: '408.76228623',
+      now_ofr_a: '16439683380000',
+      min_apy_sc: '20',
+      gnrl_max_apy_sc: '22000',
+      prvg_max_apy_sc: '44000',
+      apy_sc: '181653960',
+    },
+  }
+
+  function miraeJsonFetcher(gridJson: unknown, calls: string[]) {
+    return async (url: string): Promise<Response> => {
+      calls.push(url)
+      if (url === IPO_ADAPTER_TEST_ENV.MIRAE_IPO_JSON_URL) {
+        return new Response(JSON.stringify(gridJson), { status: 200 })
+      }
+      if (url === IPO_ADAPTER_TEST_ENV.MIRAE_IPO_DETAIL_JSON_URL) {
+        return new Response(JSON.stringify(ELICE_P01_JSON), { status: 200 })
+      }
+      return new Response('Not found', { status: 404 })
+    }
+  }
+
+  it('uses the minimum shares and general/preferential limits from the detail', async () => {
+    const adapter = new MiraeScrapingAdapter({
+      fetcher: miraeJsonFetcher(ELICE_A01_JSON, []),
+      now: () => new Date('2026-10-08T01:00:00Z'),
+    })
+
+    const response = await adapter.getCompetitionForDate('2026-10-08')
+    const broker = response.offerings[0].brokers[0]
+
+    expect(response.offerings[0].dartCorpCode).toBe(UNKNOWN_DART_CORP_CODE)
+    expect(broker.minSubscriptionShares).toBe(20)
+    expect(broker.limits).toEqual([
+      { id: 'mirae-limit-general', label: '일반', maxShares: 22000 },
+      { id: 'mirae-limit-preferential', label: '우대', maxShares: 44000 },
+    ])
+    expect(broker.currentProportionalRatio).toBe(817.52457246)
+  })
+
+  it('does not fall back to the desktop pages when the JSON list has no offering for the date', async () => {
+    const calls: string[] = []
+    const adapter = new MiraeScrapingAdapter({
+      fetcher: miraeJsonFetcher(ELICE_A01_JSON, calls),
+      now: () => new Date('2026-11-18T01:00:00Z'),
+    })
+
+    const response = await adapter.getCompetitionForDate('2026-11-18')
+
+    expect(response.offerings).toEqual([])
+    expect(response.source.status).toBe('unavailable')
+    expect(calls).toEqual([IPO_ADAPTER_TEST_ENV.MIRAE_IPO_JSON_URL])
   })
 })

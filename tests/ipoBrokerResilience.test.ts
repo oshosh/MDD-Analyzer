@@ -17,6 +17,10 @@ const DAISHIN_OVERSEAS_BLOCK_HTML = `<!DOCTYPE html><html lang="ko"><head><title
 // IBK 게이트웨이가 해외 IP 요청에 돌려주는 안내 페이지의 핵심 문구.
 const IBK_OVERSEAS_BLOCK_HTML = `<!DOCTYPE html><html lang="ko"><head><title>접속제한 안내</title></head><body></body></html>`
 
+// 한국투자증권이 해외 IP 요청에 HTTP 403으로 돌려주는 안내 페이지(2026-12-05 확인)의 핵심 문구.
+const KIS_OVERSEAS_BLOCK_HTML = `<!DOCTYPE html><html lang="ko"><head><title>해외 접속 제한 안내</title></head>
+<body><p>해외에서 이용하실 수 없습니다.</p></body></html>`
+
 const FIXED_TIME = new Date('2026-12-04T01:00:00.000Z')
 
 function htmlResponse(body: string, status = 200): Response {
@@ -48,6 +52,19 @@ describe('broker overseas access block', () => {
 
     expect(result.offerings).toEqual([])
     expect(result.source.status).not.toBe('provisional')
+    expect(result.source.coverage).toBe(OVERSEAS_ACCESS_BLOCKED_COVERAGE)
+  })
+
+  it('reports the Korea Investment overseas notice as unavailable', async () => {
+    const adapter = new KoreaInvestScrapingAdapter({
+      fetcher: async () => htmlResponse(KIS_OVERSEAS_BLOCK_HTML, 403),
+      now: () => FIXED_TIME,
+    })
+
+    const result = await adapter.getCompetitionForDate('2026-12-04')
+
+    expect(result.offerings).toEqual([])
+    expect(result.source.status).toBe('unavailable')
     expect(result.source.coverage).toBe(OVERSEAS_ACCESS_BLOCKED_COVERAGE)
   })
 

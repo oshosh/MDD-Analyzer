@@ -9,6 +9,13 @@ const REQUEST_TIMEOUT_MS = 8_000
 type Fetcher = (input: string, init?: RequestInit) => Promise<Response>
 const DIRECT_BRIDGE_NAME = '증권사 공식 직접 원천 브리지'
 
+/**
+ * 증권사 페이지는 DART 고유번호를 주지 않는다. 증권사 내부 일련번호를 8자리로
+ * 채워 넣으면 실제 DART 고유번호와 우연히 겹칠 수 있으므로, 고유번호를 모르는
+ * 피드는 이 값을 쓰고 회사명으로만 공시와 연결한다. (DART는 00000000을 발급하지 않는다.)
+ */
+export const UNKNOWN_DART_CORP_CODE = '00000000'
+
 export interface IpoCompetitionFeedAdapter {
   getCompetitionForDate(date: string): Promise<IpoCompetitionFeedResponse>
 }
