@@ -13,6 +13,7 @@ import {
 } from './daishinScrapingAdapter'
 import { EugeneScrapingAdapter } from './eugeneScrapingAdapter'
 import { IbkScrapingAdapter } from './ibkScrapingAdapter'
+import { KbScrapingAdapter } from './kbScrapingAdapter'
 import { KoreaInvestScrapingAdapter } from './koreaInvestScrapingAdapter'
 import { MiraeScrapingAdapter } from './miraeScrapingAdapter'
 
@@ -34,6 +35,7 @@ export interface CompositeScrapingAdapterOptions {
   miraeAdapter?: MiraeScrapingAdapter
   koreaInvestAdapter?: KoreaInvestScrapingAdapter
   ibkAdapter?: IbkScrapingAdapter
+  kbAdapter?: KbScrapingAdapter
   now?: () => Date
   brokerDeadlineMs?: number
 }
@@ -41,7 +43,7 @@ export interface CompositeScrapingAdapterOptions {
 /**
  * Composite competition feed adapter that tries:
  * 1. Broker direct bridge (if configured via env IPO_BROKER_DIRECT_BRIDGE_URL)
- * 2. Scrapes Daishin, Eugene, Mirae Asset, Korea Investment, and IBK Securities directly
+ * 2. Scrapes Daishin, Eugene, Mirae Asset, Korea Investment, IBK, and KB Securities directly
  */
 export class CompositeScrapingAdapter implements IpoCompetitionFeedAdapter {
   private readonly bridgeAdapter: IpoCompetitionFeedAdapter
@@ -50,6 +52,7 @@ export class CompositeScrapingAdapter implements IpoCompetitionFeedAdapter {
   private readonly miraeAdapter: MiraeScrapingAdapter
   private readonly koreaInvestAdapter: KoreaInvestScrapingAdapter
   private readonly ibkAdapter: IbkScrapingAdapter
+  private readonly kbAdapter: KbScrapingAdapter
   private readonly now: () => Date
   private readonly brokerDeadlineMs: number
 
@@ -66,6 +69,7 @@ export class CompositeScrapingAdapter implements IpoCompetitionFeedAdapter {
       options.koreaInvestAdapter ?? new KoreaInvestScrapingAdapter()
     this.ibkAdapter =
       options.ibkAdapter ?? new IbkScrapingAdapter()
+    this.kbAdapter = options.kbAdapter ?? new KbScrapingAdapter()
     this.now = options.now ?? (() => new Date())
     this.brokerDeadlineMs =
       options.brokerDeadlineMs ?? DEFAULT_BROKER_DEADLINE_MS
@@ -90,8 +94,8 @@ export class CompositeScrapingAdapter implements IpoCompetitionFeedAdapter {
       return bridgeResult
     }
 
-    // 2. Fall back to direct scraping of brokers (Daishin + Eugene + Mirae + Korea Investment + IBK)
-    const [daishinResult, eugeneResult, miraeResult, kisResult, ibkResult] =
+    // 2. Fall back to direct scraping of brokers (Daishin + Eugene + Mirae + Korea Investment + IBK + KB)
+    const [daishinResult, eugeneResult, miraeResult, kisResult, ibkResult, kbResult] =
       await Promise.allSettled(
         [
           this.daishinAdapter.getCompetitionForDate(date),
@@ -99,6 +103,7 @@ export class CompositeScrapingAdapter implements IpoCompetitionFeedAdapter {
           this.miraeAdapter.getCompetitionForDate(date),
           this.koreaInvestAdapter.getCompetitionForDate(date),
           this.ibkAdapter.getCompetitionForDate(date),
+          this.kbAdapter.getCompetitionForDate(date),
         ].map((request) => withDeadline(request, this.brokerDeadlineMs))
       )
 
@@ -143,6 +148,14 @@ export class CompositeScrapingAdapter implements IpoCompetitionFeedAdapter {
     ) {
       rawOfferings.push(...ibkResult.value.offerings)
       sources.push('IBK투자증권')
+    }
+
+    if (
+      kbResult.status === 'fulfilled' &&
+      kbResult.value.offerings.length > 0
+    ) {
+      rawOfferings.push(...kbResult.value.offerings)
+      sources.push('KB증권')
     }
 
     if (rawOfferings.length === 0) {

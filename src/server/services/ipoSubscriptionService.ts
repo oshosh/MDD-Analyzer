@@ -36,8 +36,14 @@ function unavailableForOffering(source: IpoDataSource): IpoDataSource {
   }
 }
 
+// DART 공시와 증권사 화면이 같은 증권사를 다르게 표기하는 경우 (DART "케이비증권" ↔ KB증권 "KB증권").
+const BROKER_BASE_NAME_ALIASES: Readonly<Record<string, string>> = {
+  케이비: 'KB',
+}
+
 export function canonicalBrokerBaseName(name: string): string {
-  return name.replace(/(?:주식회사|투자증권|증권)/g, '').trim()
+  const baseName = name.replace(/(?:주식회사|투자증권|증권)/g, '').trim()
+  return BROKER_BASE_NAME_ALIASES[baseName] ?? baseName
 }
 
 const MIN_PREFIX_MATCH_LENGTH = 2

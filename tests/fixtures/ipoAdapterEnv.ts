@@ -21,6 +21,10 @@ export const IPO_ADAPTER_TEST_ENV = {
   EUGENE_IPO_LIST_URL: 'https://mock.test/case-31',
   EUGENE_IPO_SEARCH_URL: 'https://mock.test/case-32',
   DAISHIN_IPO_LIST_URL: 'https://mock.test/case-41',
+  KB_IPO_RATE_JSON_URL: 'https://mock.test/case-51',
+  KB_IPO_SCHEDULE_URL: 'https://mock.test/case-52',
+  KB_IPO_SCHEDULE_TR_CODE: 'mock-token-51',
+  KB_IPO_REFERER: 'https://mock.test/context-51',
   DART_API_KEY: 'test-dart-api-key',
 } as const
 
