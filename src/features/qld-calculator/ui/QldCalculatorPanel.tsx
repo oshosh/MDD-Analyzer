@@ -99,34 +99,34 @@ export function QldCalculatorPanel() {
     const { orders } = result
 
     if (orders.type === 'hold') {
-      alert('현재는 [정상 항해 구간]이므로 오늘 밤 제출할 주문이 없습니다. (100% 홀딩)')
+      alert('비중이 정상 범위 안이라 오늘 제출할 주문이 없습니다.')
       return
     }
 
     if (orders.type === 'loss_blocked') {
       alert(
-        `⚠️ 손실 구간 매도 금지!\n\n현재가($${input.livePrice.toFixed(2)}) < 평단가($${input.avgPrice.toFixed(2)})\n손절 매도는 금지되며, $${(result.depositCalc.neededForTarget).toFixed(2)} 입금을 권장합니다.`
+        `손실 구간이라 매도 주문을 만들지 않습니다.\n\n현재가($${input.livePrice.toFixed(2)}) < 평단가($${input.avgPrice.toFixed(2)})\n목표 비중으로 낮추려면 $${(result.depositCalc.neededForTarget).toFixed(2)}를 입금해야 합니다.`
       )
       return
     }
 
     let text = ''
     if (orders.type === 'sell' && orders.sellQty) {
-      text = `[QLD 초과분 익절 LOC 매도 주문]\n• 종목: QLD\n• 수량: ${orders.sellQty}주 @ $${input.livePrice.toFixed(2)} LOC`
+      text = `[QLD 초과분 LOC 매도]\n• 종목: QLD\n• 수량: ${orders.sellQty}주 @ $${input.livePrice.toFixed(2)} LOC`
     } else if (orders.type === 'buy' && orders.buy1Qty && orders.buy2Qty) {
-      text = `[QLD 2분할 LOC 매수 주문]\n1. 평단가 방어 LOC: ${orders.buy1Qty}주 @ ${orders.buy1Price?.toFixed(2)}\n2. 바닥 할인 LOC: ${orders.buy2Qty}주 @ ${orders.buy2Price?.toFixed(2)}`
+      text = `[QLD 2분할 LOC 매수]\n1. 평단가 LOC: ${orders.buy1Qty}주 @ ${orders.buy1Price?.toFixed(2)}\n2. 1.5% 할인 LOC: ${orders.buy2Qty}주 @ ${orders.buy2Price?.toFixed(2)}`
     }
 
     if (text) {
       navigator.clipboard.writeText(text).then(() => {
-        alert('주문이 클립보드에 복사되었습니다!\n\n' + text)
+        alert('주문을 클립보드에 복사했습니다.\n\n' + text)
       })
     }
   }
 
   return (
     <div className="space-y-6">
-      {/* ── 1. HEADER (깔끔하고 직관적인 헤더) ── */}
+      {/* 헤더 */}
       <Card className="border border-border bg-card/80 text-card-foreground shadow-xl backdrop-blur-md">
         <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -136,15 +136,15 @@ export function QldCalculatorPanel() {
                   variant={result.isDowntrend ? 'destructive' : 'success'}
                   className="font-bold text-xs"
                 >
-                  {result.isDowntrend ? '🔴 장기 하락장 (현금 방어 모드)' : '🟢 일반/상승장 (정상 운용 모드)'}
+                  {result.isDowntrend ? '120일선 아래 (하락장 규칙 적용)' : '120일선 위 (기본 규칙)'}
                 </Badge>
               )}
               <Text as="h2" variant="h3" className="font-extrabold tracking-tight text-foreground text-lg sm:text-xl">
-                QLD 80:20 스마트 리밸런싱 계산기
+                QLD 80:20 리밸런싱 계산기
               </Text>
             </div>
             <Text variant="muted" className="mt-1 block text-xs">
-              주가 폭등 시 일부 익절하여 달러 현금을 챙기고, 폭락 시 비축한 달러로 저가 매수하여 안전하게 복리로 굴리는 전략입니다.
+              주식 비중이 88%를 넘으면 초과분을 팔아 달러 현금을 채우고, 75% 아래로 내려가면 그 현금으로 나눠 삽니다.
             </Text>
           </div>
 
@@ -157,7 +157,7 @@ export function QldCalculatorPanel() {
               className="text-xs font-bold"
             >
               <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-              {isLoading ? '실시간 시세 조회 중...' : 'QLD 실시간 시세 갱신'}
+              {isLoading ? '시세 불러오는 중…' : 'QLD 시세 새로고침'}
             </Button>
           </div>
         </CardContent>
@@ -167,21 +167,21 @@ export function QldCalculatorPanel() {
       {isError && (
         <Card className="border-destructive/40 bg-destructive/10 p-4">
           <Text variant="small" className="font-bold text-destructive">
-            ⚠️ QLD 주가 데이터 동기화 실패
+            QLD 시세를 불러오지 못했습니다
           </Text>
           <Text variant="muted" className="mt-1 block">
-            서버 API 연결 중 오류가 발생했습니다. 아래 수치 입력란에 현재가를 직접 입력하여 계산할 수 있습니다.
+            아래 입력란에 현재가를 직접 넣으면 계산할 수 있습니다.
           </Text>
         </Card>
       )}
 
-      {/* ── 💡 EASY USER GUIDE ACCORDION ── */}
+      {/* 운용 규칙 설명 */}
       <Card className="border border-primary/30 bg-primary/5 p-4 shadow-md">
         <div className="flex items-center justify-between cursor-pointer" onClick={() => setShowGuide(!showGuide)}>
           <div className="flex items-center gap-2">
             <HelpCircle className="h-5 w-5 text-primary" />
             <Text variant="large" className="font-bold text-foreground">
-              💡 초간단 운용 원리 가이드 (왜 88%에서 팔아도 바로 안 살까?)
+              운용 규칙 (88%에서 판 뒤 바로 다시 사지 않는 이유)
             </Text>
           </div>
           <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
@@ -195,54 +195,53 @@ export function QldCalculatorPanel() {
               {/* BAND 1 */}
               <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3">
                 <div className="flex items-center gap-1.5 font-bold text-rose-500">
-                  <ArrowUpCircle className="h-4 w-4" /> 상단 과열 (88% 이상)
+                  <ArrowUpCircle className="h-4 w-4" /> 88% 이상
                 </div>
                 <Text variant="small" className="mt-1 block text-foreground">
-                  • 주가 폭등으로 주식 비중 88% 돌파함.<br />
-                  • 초과분(약 8%)만 <b>일부 익절</b>해서 현금 20%를 채움.<br />
-                  • <b>핵심:</b> 익절하면 비중이 다시 <b>80%로 내려옴!</b> (75%보다 크니까 당연히 매수 안 함, 푹 쉼)
+                  • 주가가 올라 주식 비중이 88%를 넘습니다.<br />
+                  • 80%를 넘는 만큼만 팔아 현금 20%를 다시 채웁니다.<br />
+                  • 판 뒤 비중은 80%라 75%보다 높으므로 매수 주문이 나오지 않습니다.
                 </Text>
               </div>
 
               {/* BAND 2 */}
               <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3">
                 <div className="flex items-center gap-1.5 font-bold text-emerald-500">
-                  <PauseCircle className="h-4 w-4" /> 정상 항해 (75% ~ 88%)
+                  <PauseCircle className="h-4 w-4" /> 75% ~ 88%
                 </div>
                 <Text variant="small" className="mt-1 block text-foreground">
-                  • 가장 이상적인 복리 구간임.<br />
-                  • 사고팔고 자주 하면 수수료/세금으로 계좌 녹음.<br />
-                  • <b>핵심:</b> 75% ~ 88% 사이에서는 <b>매수도 매도도 0주! 100% 홀딩함.</b>
+                  • 매수·매도 주문이 없습니다.<br />
+                  • 자주 사고팔수록 수수료와 세금이 늘어나기 때문에 범위를 넓게 둡니다.
                 </Text>
               </div>
 
               {/* BAND 3 */}
               <div className="rounded-xl border border-blue-500/40 bg-blue-500/10 p-3">
                 <div className="flex items-center gap-1.5 font-bold text-blue-500">
-                  <ArrowDownCircle className="h-4 w-4" /> 하단 매집 (75% 이하)
+                  <ArrowDownCircle className="h-4 w-4" /> 75% 이하
                 </div>
                 <Text variant="small" className="mt-1 block text-foreground">
-                  • 주가 폭락이나 월급 입금으로 비중 75% 이하 떨어짐.<br />
-                  • 아껴둔 20% 현금 실탄으로 <b>2분할 LOC 매수</b> 제출함.<br />
-                  • 낙폭(MDD)이 깊을수록 현금 투입 비율을 더 늘려서 평단가 낮춤.
+                  • 주가 하락이나 현금 입금으로 비중이 75% 아래로 내려갑니다.<br />
+                  • 현금으로 2분할 LOC 매수 주문을 냅니다.<br />
+                  • 낙폭(MDD)이 깊을수록 현금 투입 비율이 커집니다.
                 </Text>
               </div>
             </div>
 
             <div className="rounded-lg border border-border bg-card p-3 space-y-1.5">
               <Text variant="small" className="font-bold text-primary block">
-                📌 매달 원금(월급) 입금하면 어떻게 됨?
+                매달 현금을 입금하면
               </Text>
               <Text variant="small" className="text-muted-foreground block">
-                • 계좌에 달러 현금을 넣으면 총자산이 늘어나면서 QLD 비중(W)이 <b>자연스럽게 75% 이하로 낮아짐.</b><br />
-                • 비중이 75% 밑으로 내려가는 순간 <b>자동으로 [하단 매집 모드]가 켜져서</b> 밤마다 2분할 매수를 시작함!
+                • 총자산이 늘어 QLD 비중(W)이 낮아집니다.<br />
+                • 비중이 75% 아래로 내려가면 그날부터 2분할 매수 주문이 계산됩니다.
               </Text>
             </div>
           </div>
         )}
       </Card>
 
-      {/* ── 📈 INTERACTIVE EQUITY CURVE & MAGNIFIER SIMULATOR ── */}
+      {/* 백테스트 비교 차트 */}
       <QldStrategyComparisonChart />
 
       {/* ── 2. INPUTS & 3. DIAGNOSTICS GRID ── */}
@@ -255,7 +254,7 @@ export function QldCalculatorPanel() {
                 <DollarSign className="h-4 w-4 text-primary" /> 2. 내 계좌 정보 입력
               </Text>
               <Text variant="small" textColor="brand" className="font-normal">
-                자동 저장 됨 ⚡
+                자동 저장
               </Text>
             </CardTitle>
           </CardHeader>
@@ -416,13 +415,13 @@ export function QldCalculatorPanel() {
             <div className="rounded-xl border-2 border-amber-500/60 bg-amber-500/10 p-5 space-y-3 shadow-xl">
               <div className="flex items-center justify-between">
                 <Text variant="large" className="font-bold text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
-                  <ShieldAlert className="h-4 w-4" /> ⚠️ 매도 불가 — 현금 추가 입금 필요
+                  <ShieldAlert className="h-4 w-4" /> 손실 구간이라 매도 주문 없음
                 </Text>
-                <Badge variant="destructive">손실 구간 (매도 차단)</Badge>
+                <Badge variant="destructive">손실 구간</Badge>
               </div>
               <Text variant="small" className="block leading-relaxed">
                 현재가(${input.livePrice.toFixed(2)})가 평단가(${input.avgPrice.toFixed(2)}) 이하이므로 매도 시{' '}
-                <Text as="b" textColor="up">확정 손실</Text>이 발생합니다. 이 전략은 손절 매도를 허용하지 않으며, 아래 원금 입금 기능을 활용하세요.
+                <Text as="b" textColor="up">확정 손실</Text>이 발생합니다. 이 전략은 손실 구간에서 팔지 않으므로, 비중은 아래 입금 계산으로 낮춥니다.
               </Text>
             </div>
           )}
@@ -432,7 +431,7 @@ export function QldCalculatorPanel() {
             <div className="rounded-xl border-2 border-destructive/60 bg-destructive/10 p-5 space-y-2 shadow-xl">
               <div className="flex items-center justify-between">
                 <Text variant="large" className="font-bold text-destructive">
-                  🔴 초과분 익절 LOC 매도
+                  초과분 LOC 매도
                 </Text>
                 <Badge variant="success">
                   수익률 +{result.orders.profitRate?.toFixed(1)}%
@@ -447,8 +446,8 @@ export function QldCalculatorPanel() {
                 </Text>
               </div>
               <Text variant="small" className="block leading-relaxed">
-                • 장마감 시 {result.orders.sellQty}주 체결 시 약 <b>${result.orders.sellRevenue?.toFixed(2)}</b> 달러 현금이 확보됩니다.<br />
-                • 목표 비중({(result.bands.target * 100).toFixed(0)}%)으로 정밀 복원됩니다.
+                • 장 마감에 {result.orders.sellQty}주가 체결되면 약 <b>${result.orders.sellRevenue?.toFixed(2)}</b>가 현금으로 들어옵니다.<br />
+                • 체결 후 비중은 목표({(result.bands.target * 100).toFixed(0)}%)로 돌아갑니다.
               </Text>
             </div>
           )}
@@ -468,10 +467,10 @@ export function QldCalculatorPanel() {
               {result.orders.floorActive ? (
                 <div className="rounded-xl border-2 border-amber-500/60 bg-amber-500/10 p-5 text-center">
                   <Text variant="large" className="font-bold text-amber-600 dark:text-amber-300">
-                    🛡️ 현금 플로어(5%) 보호 활성화
+                    현금 하한(5%) 적용
                   </Text>
                   <Text variant="muted" className="mt-1 block">
-                    최소 현금 비중 보호를 위해 오늘 매수를 일시 보류합니다.
+                    현금 비중이 5% 아래로 내려가지 않도록 오늘은 매수 주문을 내지 않습니다.
                   </Text>
                 </div>
               ) : (
@@ -479,7 +478,7 @@ export function QldCalculatorPanel() {
                   <div className="rounded-xl border-2 border-blue-500/60 bg-blue-500/10 p-4 space-y-2 shadow-lg">
                     <div className="flex items-center justify-between">
                       <Text variant="small" className="font-bold text-blue-500 dark:text-blue-400">
-                        🔵 주문 1: 평단가 방어 LOC
+                        주문 1: 평단가 LOC
                       </Text>
                       <Badge variant="secondary" className="px-2 py-0.5 text-[10px] font-bold">
                         0.5회분
@@ -492,13 +491,13 @@ export function QldCalculatorPanel() {
                       수량: <Text as="span" variant="large" className="font-bold text-foreground">{result.orders.buy1Qty}</Text> 주
                     </Text>
                     <Text variant="muted" className="block text-[11px]">
-                      종가가 내 평단가 이하일 때만 체결되어 방어
+                      종가가 평단가 이하일 때만 체결
                     </Text>
                   </div>
                   <div className="rounded-xl border-2 border-emerald-500/60 bg-emerald-500/10 p-4 space-y-2 shadow-lg">
                     <div className="flex items-center justify-between">
                       <Text variant="small" className="font-bold text-emerald-500 dark:text-emerald-400">
-                        🟢 주문 2: 바닥 할인 LOC
+                        주문 2: 1.5% 할인 LOC
                       </Text>
                       <Badge variant="success" className="px-2 py-0.5 text-[10px] font-bold">
                         -1.5% 할인
@@ -511,7 +510,7 @@ export function QldCalculatorPanel() {
                       수량: <Text as="span" variant="large" className="font-bold text-foreground">{result.orders.buy2Qty}</Text> 주
                     </Text>
                     <Text variant="muted" className="block text-[11px]">
-                      종가 -1.5% 추가 하락 시 바닥 최저가 체결
+                      종가가 현재가보다 1.5% 이상 낮을 때만 체결
                     </Text>
                   </div>
                 </div>
@@ -522,12 +521,12 @@ export function QldCalculatorPanel() {
           {/* HOLD DISPLAY */}
           {result.orders.type === 'hold' && (
             <div className="rounded-xl border border-border bg-muted/20 p-6 text-center space-y-2">
-              <div className="text-3xl">☕</div>
+              
               <Text variant="large" className="font-bold text-foreground block">
-                오늘 밤은 매매 없이 홀딩(관망)합니다.
+                오늘은 주문이 없습니다.
               </Text>
               <Text variant="muted" className="max-w-md mx-auto leading-relaxed block">
-                현재 비중({(result.weight * 100).toFixed(1)}%)이 동적 목표 밴드 안에 유지되고 있습니다.
+                현재 비중({(result.weight * 100).toFixed(1)}%)이 목표 범위 안에 있습니다.
               </Text>
             </div>
           )}
@@ -538,7 +537,7 @@ export function QldCalculatorPanel() {
       <Card className="border border-border bg-card p-5 sm:p-6 shadow-xl space-y-4">
         <CardHeader className="p-0 pb-1">
           <CardTitle className="flex items-center gap-2 text-base font-extrabold text-foreground">
-            <TrendingUp className="h-4 w-4 text-primary" /> 5. 월간 원금 적립 시뮬레이터 (달러 입금 가이드)
+            <TrendingUp className="h-4 w-4 text-primary" /> 5. 입금 계산
           </CardTitle>
           <Text variant="muted" className="text-xs">
             달러 현금을 입금하면 계좌의 현금 비중이 늘어나고 주식 비중(W)이 낮아집니다.
@@ -568,23 +567,23 @@ export function QldCalculatorPanel() {
             <div className="rounded-xl border border-border bg-card p-4 space-y-1.5 shadow-sm">
               <div className="flex items-center justify-between">
                 <Text variant="small" className="font-bold text-foreground flex items-center gap-1.5">
-                  💰 목표 안전 현금({(100 - result.bands.target * 100).toFixed(0)}%) 비축 상태
+                  목표 현금({(100 - result.bands.target * 100).toFixed(0)}%)까지 필요한 입금
                 </Text>
                 {result.depositCalc.neededForTarget > 0 ? (
-                  <Badge variant="destructive" className="text-[10px]">입금 권장</Badge>
+                  <Badge variant="destructive" className="text-[10px]">부족</Badge>
                 ) : (
-                  <Badge variant="default" className="bg-emerald-600 text-white text-[10px]">확보 완료</Badge>
+                  <Badge variant="default" className="bg-emerald-600 text-white text-[10px]">충분</Badge>
                 )}
               </div>
               <Text variant="h4" className="text-lg font-black text-foreground font-mono">
                 {result.depositCalc.neededForTarget > 0
                   ? `$${result.depositCalc.neededForTarget.toFixed(2)} 필요`
-                  : '안전 현금 확보 완료 ($0)'}
+                  : '$0 (목표 현금 이상)'}
               </Text>
               <Text variant="muted" className="block text-[11px] leading-relaxed">
                 {result.depositCalc.neededForTarget > 0
                   ? `주식 비중이 ${(result.bands.target * 100).toFixed(0)}%를 초과했습니다. $${result.depositCalc.neededForTarget.toFixed(2)}를 입금하면 목표 현금 비중(${(100 - result.bands.target * 100).toFixed(0)}%)이 복원됩니다.`
-                  : `현재 현금 비중이 ${(100 - result.weight * 100).toFixed(1)}%로 목표치(${(100 - result.bands.target * 100).toFixed(0)}%)보다 충분하여 추가 현금 입금이 필요하지 않습니다.`}
+                  : `현재 현금 비중 ${(100 - result.weight * 100).toFixed(1)}%가 목표(${(100 - result.bands.target * 100).toFixed(0)}%) 이상입니다.`}
               </Text>
             </div>
 
@@ -592,23 +591,23 @@ export function QldCalculatorPanel() {
             <div className="rounded-xl border border-blue-500/40 bg-blue-500/5 p-4 space-y-1.5 shadow-sm">
               <div className="flex items-center justify-between">
                 <Text variant="small" className="font-bold text-blue-500 dark:text-blue-300 flex items-center gap-1.5">
-                  🔵 하단 저가 매수({(result.bands.lower * 100).toFixed(0)}%) 강제 유도 입금액
+                  비중 {(result.bands.lower * 100).toFixed(0)}%까지 낮추는 데 필요한 입금
                 </Text>
                 {result.depositCalc.neededForLower > 0 ? (
-                  <Badge variant="outline" className="border-blue-500/40 text-blue-400 text-[10px]">매수 유도용</Badge>
+                  <Badge variant="outline" className="border-blue-500/40 text-blue-400 text-[10px]">미달</Badge>
                 ) : (
-                  <Badge variant="default" className="bg-blue-600 text-white text-[10px]">매수 조건 충족</Badge>
+                  <Badge variant="default" className="bg-blue-600 text-white text-[10px]">도달</Badge>
                 )}
               </div>
               <Text variant="h4" className="text-lg font-black text-blue-400 font-mono">
                 {result.depositCalc.neededForLower > 0
                   ? `$${result.depositCalc.neededForLower.toFixed(2)}`
-                  : '이미 매수 조건 충족'}
+                  : '$0 (이미 도달)'}
               </Text>
               <Text variant="muted" className="block text-[11px] leading-relaxed">
                 {result.depositCalc.neededForLower > 0
-                  ? `현금 $${result.depositCalc.neededForLower.toFixed(2)}를 추가 입금하면 주식 비중이 ${(result.bands.lower * 100).toFixed(0)}%로 낮아져 오늘 밤 즉시 저가 매수가 발동됩니다.`
-                  : `현재 주식 비중이 이미 ${(result.bands.lower * 100).toFixed(0)}% 이하이므로 추가 입금 없이 오늘 밤 즉시 저가 매수가 실행됩니다.`}
+                  ? `현금 $${result.depositCalc.neededForLower.toFixed(2)}를 추가 입금하면 주식 비중이 ${(result.bands.lower * 100).toFixed(0)}%로 낮아져 매수 주문이 계산됩니다.`
+                  : `현재 주식 비중이 이미 ${(result.bands.lower * 100).toFixed(0)}% 이하라 입금 없이 매수 주문이 계산됩니다.`}
               </Text>
             </div>
           </div>

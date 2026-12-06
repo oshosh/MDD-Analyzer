@@ -173,10 +173,10 @@ export function DateRangePicker({
             </Button>
           </div>
 
-          {/* 1. DIRECT MANUAL DATE INPUT (수동 날짜 직접 입력/선택 필드) */}
+          {/* 날짜 직접 입력 */}
           <div className="p-3 bg-muted/10 border-b border-border space-y-2">
             <Label className="text-[11px] font-bold text-muted-foreground block">
-              ✍️ 시작일 및 종료일 직접 기입 (YYYY-MM-DD)
+              시작일 · 종료일 직접 입력 (YYYY-MM-DD)
             </Label>
             <div className="flex items-center gap-2">
               <div className="flex-1">

@@ -221,7 +221,7 @@ export function Ipo56CostEffectiveComparisonTable({
                       variant="destructive"
                       className="animate-pulse rounded-xs bg-rose-500 px-1 py-0 text-[10px] font-extrabold text-white shadow-xs"
                     >
-                      가성비
+                      0.6~0.75
                     </Badge>
                   ) : null}
                 </div>
@@ -254,19 +254,15 @@ export function Ipo56CostEffectiveComparisonTable({
                 variant="destructive"
                 className="border border-rose-500/20 bg-rose-500/10 text-xs font-bold text-rose-600 dark:text-rose-400"
               >
-                5사6입 가성비 분석
+                5사6입 비교
               </Badge>
               <CardTitle className="text-base font-extrabold sm:text-lg">
                 실시간 5사6입 예상 비례배정표 (전 증권사 비교)
               </CardTitle>
             </div>
             <CardDescription className="mt-1 text-xs sm:text-sm">
-              소수점 0.6 이상 1주 올림 배정 원칙 · 0.60 ~ 0.75 구간은 최소
-              증거금으로 1주를 턱걸이 배정받는{' '}
-              <span className="font-bold text-rose-600 dark:text-rose-400">
-                가성비 황금 구간
-              </span>
-              입니다.
+              배정 주수의 소수점이 0.6 이상이면 1주로 올립니다. 0.60 ~ 0.75
+              구간은 1주 올림 기준을 막 넘긴 증거금 구간입니다.
             </CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2">

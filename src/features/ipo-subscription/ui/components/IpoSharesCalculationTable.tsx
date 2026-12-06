@@ -128,7 +128,7 @@ export function IpoSharesCalculationTable({
                   variant="destructive"
                   className="animate-pulse rounded-xs bg-rose-500 px-1 py-0 text-[10px] font-extrabold text-white shadow-xs"
                 >
-                  가성비
+                  0.6~0.75
                 </Badge>
               ) : null}
             </div>

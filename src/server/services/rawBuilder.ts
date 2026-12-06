@@ -344,37 +344,34 @@ function computeBuySignal(
     drawdowns.filter((value) => value >= currentDd).length / marketPoints
 
   let level: 1 | 2 | 3 | 4 | 5 = 2
-  let label = '평이'
-  let description = '현재 가격은 역사적 평균 수준입니다.'
+  let label = '보통'
+  let description = '낙폭 백분위 20~60%. 일상적인 변동 범위입니다.'
   let color = '#94a3b8'
 
   if (percentile <= 0.2) {
     level = 1
-    label = '과열 주의'
-    description = '전고점 부근입니다. 신규 매수에 주의가 필요합니다.'
+    label = '고점 부근'
+    description = '낙폭 백분위 20% 이하. 전고점에 가깝습니다.'
     color = '#ef4444'
   } else if (percentile <= 0.6) {
     level = 2
-    label = '평이'
-    description = '일상적인 변동성 범위 내에 있습니다.'
+    label = '보통'
+    description = '낙폭 백분위 20~60%. 일상적인 변동 범위입니다.'
     color = '#64748b'
   } else if (percentile <= 0.85) {
     level = 3
-    label = '분할매수 추천'
-    description =
-      '유의미한 조정이 발생했습니다. 분할 매수를 시작하기 좋은 시점입니다.'
+    label = '조정'
+    description = '낙폭 백분위 60~85%. 고점 대비 의미 있게 내려온 구간입니다.'
     color = '#0ea5e9'
   } else if (percentile <= 0.95) {
     level = 4
-    label = '공격적 매수'
-    description =
-      '강한 하락장입니다. 역사적으로 높은 수익률을 기대할 수 있는 구간입니다.'
+    label = '깊은 하락'
+    description = '낙폭 백분위 85~95%. 과거에 드물었던 깊이의 하락입니다.'
     color = '#2563eb'
   } else {
     level = 5
-    label = '역사적 기회'
-    description =
-      '역사적 최저점 수준입니다. 공포를 매수 기회로 삼을 시점입니다.'
+    label = '극단적 하락'
+    description = '낙폭 백분위 95% 초과. 과거 거래일의 95% 이상보다 깊이 내려와 있습니다.'
     color = '#7c3aed'
   }
 

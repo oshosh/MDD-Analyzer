@@ -23,9 +23,7 @@ interface RecoveryTableProps {
 // Thresholds for drawdown analysis
 const CRITICAL_DRAWDOWN_THRESHOLD = -70
 const SEVERE_DRAWDOWN_THRESHOLD = -50
-const AGGRESSIVE_EXPANSION_THRESHOLD = -30
 const MODERATE_DRAWDOWN_THRESHOLD = -20
-const PHASED_BUYING_THRESHOLD = -15
 const CURRENT_POSITION_TOLERANCE = 0.025
 
 function intervalLabel(interval: IntervalType): string {
@@ -143,65 +141,6 @@ export default function RecoveryTable({
         },
       },
       {
-        id: 'strategy',
-        header: '투자 전략 가이드',
-        size: 220,
-        cell: ({ row }) => {
-          const levelPercent = parseInt(
-            row.original.range_label.replace('%', '')
-          )
-          const level = levelPercent / 100
-          const isCurrent = Math.abs(currentDrawdown - level) < CURRENT_POSITION_TOLERANCE
-
-          // NAMED CONDITIONS for strategy messages
-          const isExtremeOpportunity = levelPercent <= CRITICAL_DRAWDOWN_THRESHOLD
-          const isHistoricalOpportunity = levelPercent <= SEVERE_DRAWDOWN_THRESHOLD
-          const isAggressiveExpansion = levelPercent <= AGGRESSIVE_EXPANSION_THRESHOLD
-          const isPhasedBuying = levelPercent <= PHASED_BUYING_THRESHOLD
-
-          if (isCurrent)
-            return (
-              <Badge
-                variant="success"
-                className="animate-in fade-in zoom-in-95 gap-1 duration-500"
-              >
-                <div className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-                현재 위치: 지지선 테스트
-              </Badge>
-            )
-
-          if (isExtremeOpportunity)
-            return (
-              <span className="text-[11px] font-black text-orange-600 uppercase dark:text-orange-400">
-                인생을 건 매수
-              </span>
-            )
-          if (isHistoricalOpportunity)
-            return (
-              <span className="text-[11px] font-black text-purple-600 dark:text-purple-400">
-                역사적 기회 (풀매수)
-              </span>
-            )
-          if (isAggressiveExpansion)
-            return (
-              <span className="flex items-center gap-1 text-[11px] font-bold text-blue-600 dark:text-blue-400">
-                공격적 비중 확대
-              </span>
-            )
-          if (isPhasedBuying)
-            return (
-              <span className="text-[11px] font-bold text-sky-600 dark:text-sky-400">
-                분할 매수 유효
-              </span>
-            )
-          return (
-            <span className="text-muted-foreground text-[11px] font-medium opacity-60">
-              보유 및 관망
-            </span>
-          )
-        },
-      },
-      {
         id: 'condition_days',
         header: `누적 체류일 ${label}`,
         size: 180,
@@ -251,10 +190,9 @@ export default function RecoveryTable({
         <Alert variant="info" className="bg-muted/30 border-none">
           <Info className="h-4 w-4" />
           <AlertDescription className="text-[10px] leading-relaxed">
-            <span className="text-foreground font-bold">구간 체류 비중</span>이
-            낮을수록 해당 가격대는 역사적으로 매우 짧은 기간만 허용된{' '}
-            <strong>`초저평가 골짜기`</strong>입니다. 하이라이트된 행은{' '}
-            <strong>현재 자산의 낙폭 위치</strong>를 나타냅니다.
+            <span className="text-foreground font-bold">구간 체류 비중</span>은
+            전체 거래일 중 낙폭이 그 기준 이내였던 날의 비율입니다. 강조된 행이
+            현재 낙폭 위치입니다.
           </AlertDescription>
         </Alert>
       </CardContent>

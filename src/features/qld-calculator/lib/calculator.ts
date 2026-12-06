@@ -93,8 +93,8 @@ export function calculateQldMetrics(
         bands,
         status: {
           type: 'upper_loss',
-          title: `⚠️ [비중 과다 + 손실 구간] W ${(weight * 100).toFixed(1)}% ≥ ${(bands.upper * 100).toFixed(0)}%`,
-          description: `현재가($${livePrice.toFixed(2)}) < 평단가($${avgPrice.toFixed(2)}) (손실률 ${lossRate.toFixed(1)}%). 확정 손실(손절) 매도는 절대 금지하며, 현금 추가 입금으로 비중을 조절하세요.`,
+          title: `비중 상단 초과 · 손실 구간 · W ${(weight * 100).toFixed(1)}% ≥ ${(bands.upper * 100).toFixed(0)}%`,
+          description: `현재가($${livePrice.toFixed(2)}) < 평단가($${avgPrice.toFixed(2)}) (손실률 ${lossRate.toFixed(1)}%). 이 전략은 손실 구간에서 매도하지 않으므로, 비중은 현금 입금으로만 낮출 수 있습니다.`,
         },
         orders: {
           type: 'loss_blocked',
@@ -126,8 +126,8 @@ export function calculateQldMetrics(
       bands,
       status: {
         type: 'upper_profit',
-        title: `🔴 [상단 과열 구간] W ${(weight * 100).toFixed(1)}% ≥ ${(bands.upper * 100).toFixed(0)}%`,
-        description: `목표 비중(${(bands.target * 100).toFixed(0)}%) 초과분을 부분 익절(수익률 +${profitRate.toFixed(1)}%)하여 현금 20%를 복원합니다.`,
+        title: `비중 상단 초과 · W ${(weight * 100).toFixed(1)}% ≥ ${(bands.upper * 100).toFixed(0)}%`,
+        description: `목표 비중(${(bands.target * 100).toFixed(0)}%) 초과분을 매도해 현금 비중을 다시 맞춥니다. 평단가 대비 수익률 +${profitRate.toFixed(1)}%.`,
       },
       orders: {
         type: 'sell',
@@ -172,9 +172,9 @@ export function calculateQldMetrics(
     const estSpent = buy1Qty * buy1Price + buy2Qty * buy2Price
 
     const modifiers: string[] = []
-    if (regimeMult < 1) modifiers.push('🔴 하락 방어 ×0.5')
-    if (volMult < 1) modifiers.push('⚡ 고변동성 ×0.5')
-    if (floorActive) modifiers.push('🛡️ 현금 플로어 보호')
+    if (regimeMult < 1) modifiers.push('하락장 ×0.5')
+    if (volMult < 1) modifiers.push('고변동성 ×0.5')
+    if (floorActive) modifiers.push('현금 하한 적용')
 
     return {
       stockVal,
@@ -188,7 +188,7 @@ export function calculateQldMetrics(
       bands,
       status: {
         type: 'lower',
-        title: `🔵 [하단 매집 구간] W ${(weight * 100).toFixed(1)}% ≤ ${(bands.lower * 100).toFixed(0)}%`,
+        title: `비중 하단 미만 · W ${(weight * 100).toFixed(1)}% ≤ ${(bands.lower * 100).toFixed(0)}%`,
         description: `비축된 현금을 투입하여 평단가를 낮춥니다. (낙폭 가중 ${(deployRatio * 100).toFixed(1)}% × 스케일 ${combinedScale.toFixed(2)})`,
       },
       orders: {
@@ -222,8 +222,8 @@ export function calculateQldMetrics(
     bands,
     status: {
       type: 'normal',
-      title: `🟢 [정상 항해 구간] W ${(weight * 100).toFixed(1)}% (${(bands.lower * 100).toFixed(0)}% ~ ${(bands.upper * 100).toFixed(0)}% 유지)`,
-      description: `목표 비중(${(bands.target * 100).toFixed(0)}%)이 이상적으로 유지되고 있습니다. 매수와 매도를 모두 쉬고 100% 홀딩합니다.`,
+      title: `비중 정상 범위 · W ${(weight * 100).toFixed(1)}% (${(bands.lower * 100).toFixed(0)}% ~ ${(bands.upper * 100).toFixed(0)}% 유지)`,
+      description: `목표 비중(${(bands.target * 100).toFixed(0)}%) 범위 안이라 매수·매도 주문이 없습니다.`,
     },
     orders: {
       type: 'hold',

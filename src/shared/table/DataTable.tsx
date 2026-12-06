@@ -175,8 +175,8 @@ export default function DataTable<TData extends object>({
                       {header.column.getCanSort() && (
                         <span className="shrink-0 text-[10px] opacity-70">
                           {{
-                            asc: ' 🔼',
-                            desc: ' 🔽',
+                            asc: ' ↑',
+                            desc: ' ↓',
                           }[header.column.getIsSorted() as string] ?? ' ↕'}
                         </span>
                       )}

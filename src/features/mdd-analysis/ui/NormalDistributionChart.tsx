@@ -55,22 +55,19 @@ export default function NormalDistributionChart({
   const statusBadge = useMemo(() => {
     if (percentile <= 20) {
       return {
-        label: '🟢 매수 우위 (저평가/깊은 하락)',
+        label: '깊은 하락',
         classNames: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400',
-        desc: '역사적으로 많이 하락하여 손익비가 매우 뛰어난 매수 적기입니다.',
       }
     }
     if (percentile <= 65) {
       return {
-        label: '🔵 일상 변동성 (평이한 위치)',
+        label: '보통 범위',
         classNames: 'border-sky-500/40 bg-sky-500/10 text-sky-400',
-        desc: '평상시 주가 변동 범위 내에 위치해 있습니다.',
       }
     }
     return {
-      label: '🔴 고점/과열 (신규 진입 주의)',
+      label: '고점 부근',
       classNames: 'border-rose-500/40 bg-rose-500/10 text-rose-400',
-      desc: '전고점 인근 위치로 신규 매수 시 리스크가 큽니다.',
     }
   }, [percentile])
 
@@ -148,7 +145,7 @@ export default function NormalDistributionChart({
             data: [
               [
                 {
-                  name: '🟢 매수 기회 (깊은 하락)',
+                  name: '깊은 하락',
                   xAxis: minX * 100,
                   itemStyle: { color: 'rgba(16, 185, 129, 0.08)' },
                   label: {
@@ -163,7 +160,7 @@ export default function NormalDistributionChart({
               ],
               [
                 {
-                  name: '🔵 평상시 범위',
+                  name: '보통 범위',
                   xAxis: buyZoneEnd,
                   itemStyle: { color: 'rgba(59, 130, 246, 0.03)' },
                   label: {
@@ -178,7 +175,7 @@ export default function NormalDistributionChart({
               ],
               [
                 {
-                  name: '🔴 고점/과열',
+                  name: '고점 부근',
                   xAxis: overheatZoneStart,
                   itemStyle: { color: 'rgba(239, 68, 68, 0.08)' },
                   label: {
@@ -255,7 +252,7 @@ export default function NormalDistributionChart({
               {statusBadge.label}
             </Badge>
             <Badge variant="secondary" className="font-mono text-[10px]">
-              하락 백분위: 하위 {percentile.toFixed(1)}% (Z: {zScore.toFixed(2)}σ)
+              백분위 {percentile.toFixed(1)}% · Z {zScore.toFixed(2)}σ
             </Badge>
           </div>
         </div>
@@ -264,15 +261,14 @@ export default function NormalDistributionChart({
         <div ref={chartRef} className="h-[190px] w-full" />
         
         <p className="text-muted-foreground text-center text-[11px] font-medium leading-relaxed">
-          현재 낙폭<strong className="text-destructive font-bold ml-1">{formatPercent(currentDrawdown)}</strong>은 과거 역사적 변동성의 정규분포 상에서{' '}
-          <strong className="text-foreground font-bold">하위 {percentile.toFixed(1)}% 지점</strong>에 위치해 있습니다. ({statusBadge.desc})
+          현재 낙폭<strong className="text-destructive font-bold ml-1">{formatPercent(currentDrawdown)}</strong>. 과거 거래일의{' '}
+          <strong className="text-foreground font-bold">{percentile.toFixed(1)}%</strong>가 지금과 같거나 더 깊었습니다.
         </p>
 
         <div className="flex items-start gap-2 rounded-xl border border-primary/20 bg-primary/5 p-3 text-[11px] leading-relaxed text-muted-foreground">
-          <span className="font-bold text-primary shrink-0">💡 쉽게 보는 법:</span>
           <div>
-            핀(📍) 위치가 <strong className="text-emerald-400">왼쪽 🟢 영역(깊은 하락)</strong>으로 갈수록 역사적으로 많이 떨어진 <strong>&quot;싸게 살 기회&quot;</strong>이며, 
-            <strong className="text-rose-400"> 오른쪽 🔴 영역(전고점 부근)</strong>으로 갈수록 고점에 가까운 <strong>&quot;신규진입 위험 위치&quot;</strong>입니다.
+            곡선은 과거 낙폭을 정규분포로 근사한 모양입니다. 왼쪽일수록 과거에 드물었던 깊은 하락이고, 오른쪽일수록
+            전고점에 가깝습니다. 세로선이 현재 낙폭입니다.
           </div>
         </div>
       </CardContent>

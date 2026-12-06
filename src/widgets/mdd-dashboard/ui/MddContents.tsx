@@ -82,10 +82,10 @@ export default function MddContents() {
         <header className="mb-2 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-col">
             <Text as="h1" variant="h2" className="text-foreground text-2xl font-black tracking-tighter sm:text-3xl">
-              MDD <span className="text-primary">INSIGHT</span>
+              MDD Analyzer
             </Text>
-            <Text as="p" variant="small" textColor="muted" className="mt-1 text-[12px] font-semibold tracking-widest uppercase">
-              Advanced Risk & EVH Portfolio Suite
+            <Text as="p" variant="small" textColor="muted" className="mt-1 text-sm">
+              최대 낙폭 · 전고점 · 기간 수익률을 달러와 원화로 계산합니다
             </Text>
           </div>
 
@@ -103,7 +103,7 @@ export default function MddContents() {
                     : 'text-muted-foreground hover:text-foreground'
                 )}
               >
-                📊 MDD 리스크 분석
+                MDD 분석
               </Button>
               <Button
                 type="button"
@@ -117,7 +117,7 @@ export default function MddContents() {
                     : 'text-muted-foreground hover:text-foreground'
                 )}
               >
-                ⚡ QLD 80:20 EVH 계산기
+                QLD 80:20 계산기
               </Button>
               <Button
                 type="button"
@@ -131,7 +131,7 @@ export default function MddContents() {
                     : 'text-muted-foreground hover:text-foreground'
                 )}
               >
-                🏛️ 공모주 청약 계산기
+                공모주 청약 계산기
               </Button>
             </div>
 

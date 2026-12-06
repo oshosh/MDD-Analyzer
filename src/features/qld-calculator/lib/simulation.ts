@@ -169,7 +169,7 @@ export function runQldBacktestSimulation(
       const sellShares = excessVal / price
       evhShares -= sellShares
       evhCash += excessVal
-      actionNote = `💰 상단 익절: ${sellShares.toFixed(1)}주 매도 ($${Math.round(excessVal)} 현금 챙김)`
+      actionNote = `비중 88% 이상 · 매도 ${sellShares.toFixed(1)}주 ($${Math.round(excessVal)})`
     }
     // 2) Lower Accumulation (W <= 75%): Buy QLD with cash
     else if (evhWeight <= 0.75 && evhCash > 50) {
@@ -179,7 +179,7 @@ export function runQldBacktestSimulation(
       const buyShares = buyBudget / price
       evhCash -= buyBudget
       evhShares += buyShares
-      actionNote = `🛒 하단 매집: ${buyShares.toFixed(1)}주 매수 ($${Math.round(buyBudget)} 현금 투입)`
+      actionNote = `비중 75% 이하 · 매수 ${buyShares.toFixed(1)}주 ($${Math.round(buyBudget)})`
     }
 
     // Recalculate after daily rebalance
