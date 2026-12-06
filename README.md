@@ -100,10 +100,7 @@ pnpm install
 ```
 
 ### 2. 환경 변수 설정 (`.env.local`)
-Gemini AI 분석 기능을 사용하려면 Google AI Studio에서 발급받은 API 키를 설정해 주세요:
-```env
-GEMINI_API_KEY=your_gemini_api_key_here
-```
+하락 구간 Gemini 요약에는 서버 키가 필요 없습니다. 사용자가 화면에서 본인의 Gemini API 키를 입력해 사용합니다.
 
 ### 3. 로컬 개발 서버 실행
 ```bash
