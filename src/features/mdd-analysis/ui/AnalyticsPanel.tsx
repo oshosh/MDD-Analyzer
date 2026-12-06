@@ -370,7 +370,7 @@ function CurrencyAnalytics({
           <CardHeader className="p-0 pb-2">
             <CardTitle className="flex items-center gap-2 text-[13px] font-bold">
               <div className="bg-primary h-3.5 w-1 rounded-full" />
-              {'바닥 역사적 백분위'}
+              낙폭 백분위
             </CardTitle>
           </CardHeader>
           <CardContent className="p-0">

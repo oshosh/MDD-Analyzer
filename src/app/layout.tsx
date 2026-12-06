@@ -9,7 +9,7 @@ export const metadata: Metadata = {
     template: '%s | MDD Analyzer',
   },
   description:
-    '투자자의 핵심 리스크 지표인 MDD(최대 낙폭)를 정밀하게 분석하여 데이터 기반의 객관적인 투자 인사이트를 제공하는 모던 웹 대시보드입니다.',
+    '미국 주식·ETF, 한국 주식, 국제금의 최대 낙폭(MDD), 전고점, 기간 수익률을 달러와 원화 기준으로 계산합니다.',
   keywords: [
     'MDD',
     '최대 낙폭',
@@ -47,7 +47,7 @@ export const metadata: Metadata = {
     url: 'https://mdd-analyzer.vercel.app',
     title: 'MDD Analyzer - 투자 리스크 분석 및 최대 낙폭 계산기',
     description:
-      '투자자의 핵심 리스크 지표인 MDD(최대 낙폭)를 정밀하게 분석하여 데이터 기반의 객관적인 투자 인사이트를 제공합니다.',
+      '미국 주식·ETF, 한국 주식, 국제금의 최대 낙폭(MDD), 전고점, 기간 수익률을 달러와 원화 기준으로 계산합니다.',
     siteName: 'MDD Analyzer',
     images: [
       {
@@ -62,7 +62,7 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'MDD Analyzer - 투자 리스크 분석 및 최대 낙폭 계산기',
     description:
-      '투자자의 핵심 리스크 지표인 MDD(최대 낙폭)를 정밀하게 분석하여 데이터 기반의 객관적인 투자 인사이트를 제공합니다.',
+      '미국 주식·ETF, 한국 주식, 국제금의 최대 낙폭(MDD), 전고점, 기간 수익률을 달러와 원화 기준으로 계산합니다.',
     images: ['/og-image.png'],
   },
 }

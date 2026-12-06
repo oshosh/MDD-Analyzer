@@ -34,32 +34,32 @@ interface BuySignalPanelProps {
 const SIGNAL_GUIDE = [
   {
     level: 5,
-    label: '역사적 기회',
-    desc: '낙폭 백분위 95% 초과. 역사적 최저점 수준으로 공격적 매수 시점.',
+    label: '극단적 하락',
+    desc: '낙폭 백분위 95% 초과. 과거 거래일의 95% 이상보다 깊은 하락.',
     color: 'bg-purple-600',
   },
   {
     level: 4,
-    label: '공격적 매수',
-    desc: '낙폭 백분위 85~95%. 강한 하락장으로 높은 기대 수익률 구간.',
+    label: '깊은 하락',
+    desc: '낙폭 백분위 85~95%. 과거에 드물었던 깊이의 하락.',
     color: 'bg-blue-600',
   },
   {
     level: 3,
-    label: '분할매수 추천',
-    desc: '낙폭 백분위 60~85%. 유의미한 조정으로 매집 시작에 적합.',
+    label: '조정',
+    desc: '낙폭 백분위 60~85%. 고점 대비 의미 있게 내려온 구간.',
     color: 'bg-sky-500',
   },
   {
     level: 2,
-    label: '평이',
-    desc: '낙폭 백분위 20~60%. 일상적인 시장 변동성 범위 내 위치.',
+    label: '보통',
+    desc: '낙폭 백분위 20~60%. 일상적인 변동 범위.',
     color: 'bg-slate-400',
   },
   {
     level: 1,
-    label: '과열 주의',
-    desc: '낙폭 백분위 20% 미만. 전고점 근처로 신규 진입 시 리스크 높음.',
+    label: '고점 부근',
+    desc: '낙폭 백분위 20% 이하. 전고점에 가까운 구간.',
     color: 'bg-red-500',
   },
 ]
@@ -70,6 +70,13 @@ const SIGNAL_ICONS: Record<number, React.ReactNode> = {
   3: <ShieldCheck className="h-5 w-5 text-sky-500" />,
   4: <Zap className="h-5 w-5 text-blue-600" />,
   5: <TrendingUp className="h-5 w-5 text-purple-600" />,
+}
+
+
+/** 둘 중 하나라도 값이 없으면 차이를 만들지 않는다 (빈 값을 0으로 채우지 않음). */
+function differenceOrNull(value: number | null | undefined, baseline: number | null | undefined): number | null {
+  if (value === null || value === undefined || baseline === null || baseline === undefined) return null
+  return value - baseline
 }
 
 function DistributionChart({ signal }: { signal: BuySignal }) {
@@ -203,17 +210,15 @@ function SignalCard({
 }) {
   if (!signal) return null
 
-  const winRateEdge =
-    (signal.win_rate_1y ?? 0) - (signal.baseline_win_rate_1y ?? 0)
-  const returnEdge =
-    (signal.historical_return_1y ?? 0) - (signal.baseline_return_1y ?? 0)
+  const winRateEdge = differenceOrNull(signal.win_rate_1y, signal.baseline_win_rate_1y)
+  const returnEdge = differenceOrNull(signal.historical_return_1y, signal.baseline_return_1y)
 
   return (
     <Card className="bg-card/40 group hover:bg-card/50 relative overflow-hidden border-none shadow-xl backdrop-blur-md transition-all">
       <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
         <div className="flex items-center gap-2">
           <CardTitle className="text-muted-foreground text-sm font-bold tracking-widest uppercase">
-            {title} 분석 가이드
+            {title}
           </CardTitle>
           <TooltipProvider>
             <Tooltip>
@@ -222,7 +227,7 @@ function SignalCard({
               </TooltipTrigger>
               <TooltipContent className="w-72 rounded-2xl p-4" side="right">
                 <p className="text-foreground mb-3 text-xs font-bold tracking-wider uppercase">
-                  신호 등급 기준 (낙폭 백분위)
+                  단계 기준 (낙폭 백분위)
                 </p>
                 <div className="space-y-3">
                   {SIGNAL_GUIDE.map((g) => (
@@ -251,7 +256,7 @@ function SignalCard({
           <div className="flex items-end justify-between">
             <div>
               <p className="text-muted-foreground mb-1 text-[10px] font-bold uppercase">
-                매수 권고 등급
+                낙폭 위치
               </p>
               <span
                 className="text-3xl font-black tracking-tighter"
@@ -262,7 +267,7 @@ function SignalCard({
             </div>
             <div className="space-y-1 text-right">
               <p className="text-muted-foreground text-[10px] font-bold uppercase">
-                바닥 근접도
+                낙폭 백분위
               </p>
               <Badge
                 variant="secondary"
@@ -297,13 +302,13 @@ function SignalCard({
           <div className="flex items-center justify-between">
             <div className="text-muted-foreground flex items-center gap-2 text-[11px] font-bold tracking-widest uppercase">
               <BarChart2 className="text-primary h-3.5 w-3.5" />
-              통계적 매수 우위 (Alpha)
+              비슷한 낙폭이었던 날의 1년 뒤
             </div>
             <Badge
               variant="outline"
               className="border-muted-foreground/20 text-[9px] font-bold"
             >
-              분석 표본: {signal.sample_size}개 사건
+              표본 {signal.sample_size}개
             </Badge>
           </div>
 
@@ -313,7 +318,7 @@ function SignalCard({
               <Card className="bg-muted/20 border-border/50 group/card rounded-2xl border">
                 <CardHeader className="space-y-2 p-4 pb-2">
                   <CardTitle className="text-muted-foreground text-[10px] font-bold uppercase">
-                    1년 뒤 승률
+                    1년 뒤 오른 비율
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-2 p-4 pt-0">
@@ -323,30 +328,34 @@ function SignalCard({
                         ? formatPercent(signal.win_rate_1y)
                         : '-'}
                     </p>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Badge
-                          variant={winRateEdge >= 0 ? 'success' : 'destructive'}
-                          className="px-1.5 py-0 text-[9px] font-bold"
-                        >
-                          {winRateEdge >= 0 ? '+' : ''}
-                          {formatPercent(winRateEdge)}
-                        </Badge>
-                      </TooltipTrigger>
-                      <TooltipContent>
-                        평상시 승률(
-                        {formatPercent(signal.baseline_win_rate_1y ?? null)})
-                        대비 추가 승률
-                      </TooltipContent>
-                    </Tooltip>
+                    {winRateEdge !== null && (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Badge
+                            variant={winRateEdge >= 0 ? 'success' : 'destructive'}
+                            className="px-1.5 py-0 text-[9px] font-bold"
+                          >
+                            {winRateEdge >= 0 ? '+' : ''}
+                            {formatPercent(winRateEdge)}
+                          </Badge>
+                        </TooltipTrigger>
+                        <TooltipContent>
+                          전체 기간 평균(
+                          {formatPercent(signal.baseline_win_rate_1y ?? null)})과의
+                          차이
+                        </TooltipContent>
+                      </Tooltip>
+                    )}
                   </div>
-                  <p className="text-muted-foreground text-[9px] font-medium leading-tight">
-                    아무 때나 샀을 때보다{' '}
-                    <span className="text-foreground font-bold">
-                      {formatPercent(Math.abs(winRateEdge))}
-                    </span>{' '}
-                    {winRateEdge >= 0 ? '유리함' : '불리함'}
-                  </p>
+                  {winRateEdge !== null && (
+                    <p className="text-muted-foreground text-[9px] font-medium leading-tight">
+                      전체 기간 평균보다{' '}
+                      <span className="text-foreground font-bold">
+                        {formatPercent(Math.abs(winRateEdge))}
+                      </span>{' '}
+                      {winRateEdge >= 0 ? '높음' : '낮음'}
+                    </p>
+                  )}
                 </CardContent>
               </Card>
 
@@ -354,60 +363,65 @@ function SignalCard({
               <Card className="bg-primary/5 border-primary/10 rounded-2xl border">
                 <CardHeader className="space-y-2 p-4 pb-2">
                   <CardTitle className="text-primary text-[10px] font-bold uppercase">
-                    1년 뒤 기대 수익
+                    1년 뒤 평균 수익률
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-2 p-4 pt-0">
                   <div className="flex items-baseline gap-1.5">
                     <p className="text-primary text-2xl font-black tabular-nums">
                       {signal.historical_return_1y !== null
-                        ? `+${formatPercent(signal.historical_return_1y)}`
+                        ? `${signal.historical_return_1y > 0 ? '+' : ''}${formatPercent(signal.historical_return_1y)}`
                         : '-'}
                     </p>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Badge
-                          variant={returnEdge >= 0 ? 'success' : 'destructive'}
-                          className="bg-primary/10 text-primary border-none px-1.5 py-0 text-[9px] font-bold"
-                        >
-                          {returnEdge >= 0 ? '+' : ''}
-                          {formatPercent(returnEdge)}
-                        </Badge>
-                      </TooltipTrigger>
-                      <TooltipContent>
-                        평상시 수익률(+
-                        {formatPercent(signal.baseline_return_1y ?? null)}) 대비
-                        추가 수익
-                      </TooltipContent>
-                    </Tooltip>
+                    {returnEdge !== null && (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Badge
+                            variant={returnEdge >= 0 ? 'success' : 'destructive'}
+                            className="bg-primary/10 text-primary border-none px-1.5 py-0 text-[9px] font-bold"
+                          >
+                            {returnEdge >= 0 ? '+' : ''}
+                            {formatPercent(returnEdge)}
+                          </Badge>
+                        </TooltipTrigger>
+                        <TooltipContent>
+                          전체 기간 평균(
+                          {formatPercent(signal.baseline_return_1y ?? null)})과의
+                          차이
+                        </TooltipContent>
+                      </Tooltip>
+                    )}
                   </div>
-                  <p className="text-muted-foreground text-[9px] font-medium leading-tight">
-                    평소보다{' '}
-                    <span className="text-foreground font-bold">
-                      {formatPercent(Math.abs(returnEdge))}
-                    </span>{' '}
-                    {returnEdge >= 0 ? '더 벌었음' : '덜 벌림'}
-                  </p>
+                  {returnEdge !== null && (
+                    <p className="text-muted-foreground text-[9px] font-medium leading-tight">
+                      전체 기간 평균보다{' '}
+                      <span className="text-foreground font-bold">
+                        {formatPercent(Math.abs(returnEdge))}
+                      </span>{' '}
+                      {returnEdge >= 0 ? '높음' : '낮음'}
+                    </p>
+                  )}
                 </CardContent>
               </Card>
             </TooltipProvider>
           </div>
 
-          <div className="space-y-1 px-1 pt-2">
-            <p className="text-muted-foreground text-center text-[10px] font-bold uppercase">
-              과거 1년 뒤 수익률 분포
-            </p>
-            <DistributionChart signal={signal} />
-          </div>
+          {signal.historical_return_1y !== null && (
+            <div className="space-y-1 px-1 pt-2">
+              <p className="text-muted-foreground text-center text-[10px] font-bold uppercase">
+                1년 뒤 수익률 분포
+              </p>
+              <DistributionChart signal={signal} />
+            </div>
+          )}
         </div>
 
         <div className="bg-muted/30 text-muted-foreground border-border/20 flex items-start gap-2 rounded-xl border p-3 text-[10px] leading-relaxed font-medium">
           <MousePointerClick className="text-primary mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>
-            데이터 오염을 방지하기 위해 중복된 날짜 샘플을 제거한 **
-            {signal.sample_size}개의 독립적인 하락 사례**를 전수 분석했습니다.
-            시장 평균(Baseline) 성과와 비교하여 현재 시점의 통계적 우위를
-            확인하세요.
+            {(signal.sample_size ?? 0) > 0
+              ? `지금과 낙폭이 ±2%p 안으로 비슷했던 날 가운데, 서로 20거래일 이상 떨어진 ${signal.sample_size}개 사례의 1년 뒤 결과입니다. 차이는 전체 기간 평균과 비교한 값입니다.`
+              : '지금과 낙폭이 ±2%p 안으로 비슷했던 날 중 1년 뒤 가격까지 있는 사례가 없어 비교하지 않습니다.'}
           </span>
         </div>
       </CardContent>
@@ -422,9 +436,11 @@ interface BuySignalPanelProps {
 
 function ActionableVerdictBanner({
   signal,
+  basisLabel,
   sortino,
 }: {
   signal: BuySignal | null
+  basisLabel: string
   sortino?: number
 }) {
   if (!signal) return null
@@ -433,53 +449,48 @@ function ActionableVerdictBanner({
     switch (level) {
       case 5:
         return {
-          rating: 'A+ (역사적 대기회)',
-          title: '🔥 무조건 사야 할 기회! 역사적 바닥 매수 구간',
+          rating: '5단계 중 5단계',
+          title: '과거 낙폭 기준 상위 5%의 깊은 하락',
           badgeBg: 'bg-purple-500/20 text-purple-300 border-purple-500/40',
           gradientBg:
             'from-purple-950/80 via-slate-900 to-slate-950 border-purple-500/50',
-          actionText:
-            '역사적 최저점 수준입니다. 공포를 딛고 적극적인 매수에 나설 최고의 타이밍입니다.',
+          actionText: '현재 낙폭은 과거 거래일의 95% 이상보다 깊습니다.',
         }
       case 4:
         return {
-          rating: 'A (적극 매수 추천)',
-          title: '🚀 적극 매수 적기! 손익비 우수 구간',
+          rating: '5단계 중 4단계',
+          title: '과거 낙폭 기준 상위 5~15%의 하락',
           badgeBg: 'bg-blue-500/20 text-blue-300 border-blue-500/40',
           gradientBg:
             'from-blue-950/80 via-slate-900 to-slate-950 border-blue-500/50',
-          actionText:
-            '하락 위험 대비 기대 수익이 매우 큽니다. 비중을 확대하기에 유익한 구간입니다.',
+          actionText: '현재 낙폭은 과거 거래일의 85~95%보다 깊습니다.',
         }
       case 3:
         return {
-          rating: 'B+ (분할 매수 적기)',
-          title: '🩵 정기 분할 매수로 모아가기 좋은 구간',
+          rating: '5단계 중 3단계',
+          title: '과거 낙폭 기준 상위 15~40%의 조정',
           badgeBg: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
           gradientBg:
             'from-sky-950/70 via-slate-900 to-slate-950 border-sky-500/40',
-          actionText:
-            '유의미한 조정을 마쳤습니다. 차분하게 분할 매수로 모아가기 적합합니다.',
+          actionText: '현재 낙폭은 과거 거래일의 60~85%보다 깊습니다.',
         }
       case 2:
         return {
-          rating: 'C (보통/관망)',
-          title: '🟡 관망 추천 / 보수적 접근',
+          rating: '5단계 중 2단계',
+          title: '과거 낙폭 기준 일상적인 변동 범위',
           badgeBg: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
           gradientBg:
             'from-amber-950/50 via-slate-900 to-slate-950 border-amber-500/30',
-          actionText:
-            '일상적인 변동성 범위입니다. 서둘러 매수하지 말고 느긋하게 다음 기회를 기다리세요.',
+          actionText: '현재 낙폭은 과거 거래일의 20~60%보다 깊습니다.',
         }
       default:
         return {
-          rating: 'D (과열/매수 위험)',
-          title: '🔴 과열 주의! 지금 사면 위험한 고점 구간',
+          rating: '5단계 중 1단계',
+          title: '전고점에 가까운 구간',
           badgeBg: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
           gradientBg:
             'from-rose-950/80 via-slate-900 to-slate-950 border-rose-500/50',
-          actionText:
-            '전고점 인근의 과열 구간입니다. 신규 매수를 피하고 조정 시기를 기다리는 것이 안전합니다.',
+          actionText: '현재 낙폭이 과거 거래일의 80% 이상보다 얕습니다.',
         }
     }
   }
@@ -509,13 +520,13 @@ function ActionableVerdictBanner({
               variant="outline"
               className={cn('px-2.5 py-0.5 text-xs font-black tracking-wider uppercase', v.badgeBg)}
             >
-              종합 매수 판정: {v.rating}
+              {basisLabel} 낙폭 위치: {v.rating}
             </Badge>
             <Badge
               variant="secondary"
               className="bg-slate-800/90 font-mono text-xs text-slate-200"
             >
-              매수 우위 점수: {primarySignal.score} / 100점
+              낙폭 백분위 {primarySignal.score}
             </Badge>
           </div>
           <h2 className="text-xl font-black tracking-tight text-white md:text-2xl">
@@ -530,7 +541,7 @@ function ActionableVerdictBanner({
           {winRate !== null && (
             <div className="rounded-xl border border-slate-700/60 bg-slate-900/90 px-3.5 py-2 text-center">
               <span className="block text-[10px] font-bold uppercase text-slate-400">
-                1년 뒤 상승 승률
+                1년 뒤 오른 비율
               </span>
               <span className="text-lg font-black tabular-nums text-emerald-400">
                 {winRate}
@@ -540,17 +551,18 @@ function ActionableVerdictBanner({
           {return1y !== null && (
             <div className="rounded-xl border border-slate-700/60 bg-slate-900/90 px-3.5 py-2 text-center">
               <span className="block text-[10px] font-bold uppercase text-slate-400">
-                1년 평균 기대수익
+                1년 뒤 평균 수익률
               </span>
               <span className="text-lg font-black tabular-nums text-sky-400">
-                +{return1y}
+                {primarySignal.historical_return_1y !== null && primarySignal.historical_return_1y > 0 ? '+' : ''}
+                {return1y}
               </span>
             </div>
           )}
           {sortino !== undefined && (
             <div className="rounded-xl border border-slate-700/60 bg-slate-900/90 px-3.5 py-2 text-center">
               <span className="block text-[10px] font-bold uppercase text-slate-400">
-                하방 안전성
+                소티노 비율
               </span>
               <span className="text-lg font-black tabular-nums text-amber-400">
                 {sortino.toFixed(2)}
@@ -565,14 +577,15 @@ function ActionableVerdictBanner({
 
 export default function BuySignalPanel({ signals, summary }: BuySignalPanelProps) {
   const primarySignal = signals.krw || signals.usd
+  const primaryBasisLabel = signals.krw ? '원화 기준' : '달러 기준'
   const primarySortino = summary?.krw.sortino_ratio ?? summary?.usd?.sortino_ratio
 
   return (
     <div className="space-y-6">
-      <ActionableVerdictBanner signal={primarySignal} sortino={primarySortino} />
+      <ActionableVerdictBanner signal={primarySignal} basisLabel={primaryBasisLabel} sortino={primarySortino} />
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <SignalCard title="USD ASSET" signal={signals.usd} />
-        <SignalCard title="KRW (환노출)" signal={signals.krw} />
+        <SignalCard title="달러 기준" signal={signals.usd} />
+        <SignalCard title="원화 기준" signal={signals.krw} />
       </div>
     </div>
   )

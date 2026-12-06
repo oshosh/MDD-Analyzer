@@ -51,15 +51,15 @@ function getRatioBadgeInfo(valStr: string) {
   const valNum = parseFloat(valStr)
   if (isNaN(valNum)) return null
   if (valNum >= 2.0) {
-    return { label: '🟢 매우 우수', classNames: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400' }
+    return { label: '2 이상', classNames: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400' }
   }
   if (valNum >= 1.0) {
-    return { label: '🔵 우수', classNames: 'border-sky-500/40 bg-sky-500/10 text-sky-400' }
+    return { label: '1 ~ 2', classNames: 'border-sky-500/40 bg-sky-500/10 text-sky-400' }
   }
   if (valNum >= 0) {
-    return { label: '🟡 보통', classNames: 'border-amber-500/40 bg-amber-500/10 text-amber-400' }
+    return { label: '0 ~ 1', classNames: 'border-amber-500/40 bg-amber-500/10 text-amber-400' }
   }
-  return { label: '🔴 위험', classNames: 'border-rose-500/40 bg-rose-500/10 text-rose-400' }
+  return { label: '0 미만', classNames: 'border-rose-500/40 bg-rose-500/10 text-rose-400' }
 }
 
 function StatCard({

@@ -78,12 +78,12 @@ export default function MddContentDisplay({
         interval={query.interval}
       />
 
-      {/* 🇰🇷 한국 주식인 경우 실시간 장중 수급 및 5영업일 이력 탭 노출 */}
+      {/* 한국 주식이면 장중 수급과 최근 5영업일 이력을 보여준다 */}
       {krStockCode && (
         <Card className="border shadow-xs">
           <CardHeader className="pb-2">
             <CardTitle className="text-base font-bold flex items-center gap-2">
-              <span>🇰🇷 한국 주식 실시간 외국계/기관/개인 수급 분석</span>
+              <span>투자자별 수급 (외국인 · 기관 · 개인)</span>
             </CardTitle>
           </CardHeader>
           <CardContent>

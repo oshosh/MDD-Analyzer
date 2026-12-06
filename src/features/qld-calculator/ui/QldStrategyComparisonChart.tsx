@@ -168,7 +168,7 @@ export function QldStrategyComparisonChart() {
           bottomFillColor1: 'rgba(239, 68, 68, 0.05)',
           bottomFillColor2: 'rgba(239, 68, 68, 0.25)',
           lineWidth: 3,
-          title: '🟢 EVH 80:20 동적 리밸런싱 ($)',
+          title: 'EVH 80:20 ($)',
         })
 
         evhSeries.setData(
@@ -183,7 +183,7 @@ export function QldStrategyComparisonChart() {
           color: '#f43f5e',
           lineWidth: 2,
           lineStyle: LineStyle.Dashed,
-          title: '🔴 무지성 DCA 100% 적립 ($)',
+          title: '월 적립 DCA ($)',
         })
 
         dcaSeries.setData(
@@ -256,7 +256,7 @@ export function QldStrategyComparisonChart() {
     return (
       <Card className="border border-border bg-card p-6 text-center space-y-2">
         <Text variant="small" className="font-bold text-destructive">
-          ⚠️ 백테스트 데이터를 가져오지 못했습니다.
+          백테스트 데이터를 불러오지 못했습니다.
         </Text>
         <Button variant="outline" size="sm" onClick={() => refetch()}>
           다시 시도
@@ -269,29 +269,29 @@ export function QldStrategyComparisonChart() {
 
   return (
     <Card className="border border-border bg-card p-5 sm:p-6 shadow-xl space-y-5">
-      {/* 1. CLEAN HEADER (단순하고 명확한 제목 영역) */}
+      {/* 제목 */}
       <div className="flex flex-col gap-2 border-b border-border pb-4">
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="default" className="bg-emerald-600 text-white font-bold flex items-center gap-1 text-xs">
-            <Activity className="h-3 w-3" /> 실제 QLD RAW 백테스트
+            <Activity className="h-3 w-3" /> QLD 일별 종가 백테스트
           </Badge>
           <Text variant="large" className="font-extrabold text-foreground flex items-center gap-2 text-base sm:text-lg">
-            <TrendingUp className="h-5 w-5 text-primary shrink-0" /> 월 $1,000 무지성 DCA vs EVH 80:20 스마트 시스템
+            <TrendingUp className="h-5 w-5 text-primary shrink-0" /> 월 $1,000 적립: DCA와 EVH 80:20 비교
           </Text>
         </div>
         <Text variant="muted" className="text-xs">
-          매월 $1,000씩 적립 투자할 때 <b>실제 년/월/일(YYYY-MM-DD) 주가 기반 두 계좌의 실시간 자산 성장 비교</b>입니다.
+          매월 $1,000씩 넣었을 때 두 계좌의 평가액을 QLD 일별 종가로 계산했습니다.
         </Text>
       </div>
 
-      {/* 2. REAL TIME CURSOR MATCHED CARD (년/월/일 1:1 실시간 매칭 해설 카드) */}
+      {/* 커서 위치 날짜의 두 계좌 값 */}
       <Card className="rounded-2xl border-2 border-primary/40 bg-primary/5 p-4 sm:p-5 shadow-xl space-y-4">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-primary/20 pb-3">
           <div className="flex items-center gap-2">
             <CalendarIcon className="h-5 w-5 text-primary shrink-0" />
             <div>
               <Text variant="muted" className="text-xs block">
-                {activeHoverPoint ? '🔍 커서 선택 일자 (Year-Month-Day)' : '📌 선택 기간 최종 성과'}
+                {activeHoverPoint ? '커서 위치 날짜' : '기간 마지막 날'}
               </Text>
               <Text variant="large" className="text-base sm:text-lg font-black text-foreground font-mono">
                 {displayPoint.time} (QLD 종가: ${displayPoint.qldClose})
@@ -301,7 +301,7 @@ export function QldStrategyComparisonChart() {
 
           <div className="flex items-center gap-2">
             <Badge variant="outline" className="border-primary/40 bg-card p-2 text-xs font-bold shadow-xs">
-              누적 입금 원금: ${displayPoint.totalDeposited.toLocaleString()}
+              누적 입금: ${displayPoint.totalDeposited.toLocaleString()}
             </Badge>
           </div>
         </div>
@@ -312,10 +312,10 @@ export function QldStrategyComparisonChart() {
           <Card className="rounded-xl border border-rose-500/40 bg-card p-4 space-y-2 shadow-sm">
             <div className="flex items-center justify-between border-b border-border pb-2">
               <Text variant="small" className="font-extrabold text-rose-500 flex items-center gap-1">
-                🔴 단순 월 $1,000 무지성 DCA 적립 계좌
+                월 $1,000 DCA 계좌
               </Text>
               <Badge variant="outline" className="border-rose-500/30 text-rose-400 text-[10px]">
-                익절/매집 0회
+                매도 없음
               </Badge>
             </div>
             <div className="space-y-1">
@@ -344,10 +344,10 @@ export function QldStrategyComparisonChart() {
           <Card className="rounded-xl border border-emerald-500/40 bg-card p-4 space-y-2 shadow-md">
             <div className="flex items-center justify-between border-b border-border pb-2">
               <Text variant="small" className="font-extrabold text-emerald-500 flex items-center gap-1">
-                🟢 EVH 80:20 동적 리밸런싱 스마트 계좌
+                EVH 80:20 계좌
               </Text>
               <Badge variant="default" className="bg-emerald-600 text-white text-[10px]">
-                88% 익절 / 75% 매집
+                88% 매도 / 75% 매수
               </Badge>
             </div>
             <div className="space-y-1">
@@ -377,18 +377,18 @@ export function QldStrategyComparisonChart() {
           </Card>
         </div>
 
-        {/* ALPHA & HONEST FINANCIAL EXPLANATION */}
+        {/* 두 계좌 차이 */}
         <Card className="rounded-xl bg-slate-950 p-4 border border-border space-y-2 text-white shadow-inner">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <div className="space-y-0.5">
               <Text variant="muted" className="text-xs text-slate-400 block font-bold">
-                💡 백테스팅 결과 분석 ({displayPoint.time} 기준)
+                두 계좌 차이 ({displayPoint.time} 기준)
               </Text>
               <Text variant="small" className="text-sm font-extrabold text-amber-400 flex items-center gap-2">
                 <Sparkles className="h-4 w-4 shrink-0" />
                 {alphaVal >= 0
-                  ? `EVH 스마트 계좌가 DCA 대비 +$${alphaVal.toLocaleString()} 달러 초과 달성!`
-                  : `대세 폭등장에서 100% 무지성 DCA의 총 평가금이 더 높음 (차이: -$${Math.abs(alphaVal).toLocaleString()})`}
+                  ? `EVH 계좌가 DCA 계좌보다 $${alphaVal.toLocaleString()} 많습니다.`
+                  : `DCA 계좌가 EVH 계좌보다 $${Math.abs(alphaVal).toLocaleString()} 많습니다.`}
               </Text>
             </div>
 
@@ -401,11 +401,11 @@ export function QldStrategyComparisonChart() {
 
           <div className="border-t border-slate-800 pt-2 text-[11px] text-slate-300 leading-relaxed space-y-1">
             <Text variant="small" className="font-bold text-blue-400 block">
-              📌 왜 수십 배 폭등하는 장세에서는 무지성 DCA의 총 금액이 더 높을까? (Cash Drag 현상)
+              오르는 기간에 DCA 계좌가 더 커지는 이유 (Cash Drag)
             </Text>
             <Text variant="p" className="text-[11px] leading-relaxed text-slate-300 block">
-              • <b>원인:</b> QLD처럼 수십 배 우상향하는 미친 불장에서는, 현금을 20% 쥐고 있는 모든 전략(EVH 포함)이 100% 풀로 주식을 모은 무지성 DCA보다 <b>총 평가금액($) 자체는 작아집니다 (금융학의 Cash Drag 효과)</b>.<br />
-              • <b>EVH의 핵심 가치:</b> EVH 전략의 목적은 수익금 극대화가 아니라 <b>2008년(-84%), 2022년(-65%) 대폭락장에서 계좌 붕괴(MDD)를 대폭 방어</b>하고 <b>달러 현금을 비축하여 심리적 파산을 완벽히 예방</b>하는 안정성 중심 투자입니다.
+              • 주가가 계속 오르는 동안에는 현금을 20% 들고 있는 계좌가 전액을 주식으로 산 계좌보다 평가액이 작습니다. 이를 Cash Drag라고 합니다.<br />
+              • EVH는 평가액을 키우기보다 2008년(-84%), 2022년(-65%) 같은 하락기에 계좌 낙폭을 줄이고 달러 현금을 남겨 두는 쪽을 택한 규칙입니다. 두 계좌의 최대 낙폭(MDD)을 위 카드에서 비교할 수 있습니다.
             </Text>
           </div>
         </Card>
@@ -416,14 +416,14 @@ export function QldStrategyComparisonChart() {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between text-xs text-muted-foreground gap-2 px-1">
           <div className="flex items-center gap-4">
             <Text variant="small" className="flex items-center gap-1.5 font-bold text-emerald-500">
-              <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 inline-block" /> 🟢 EVH 스마트 계좌 ($)
+              <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 inline-block" /> EVH 80:20 ($)
             </Text>
             <Text variant="small" className="flex items-center gap-1.5 font-bold text-rose-400">
-              <span className="h-2.5 w-2.5 rounded-full bg-rose-400 inline-block" /> 🔴 무지성 DCA 적립 계좌 ($)
+              <span className="h-2.5 w-2.5 rounded-full bg-rose-400 inline-block" /> 월 적립 DCA ($)
             </Text>
           </div>
           <Text variant="muted" className="text-[11px] font-semibold text-blue-400 flex items-center gap-1">
-            📊 TradingView 차트를 탐색하면 위 카드의 년/월/일 데이터가 1:1로 실시간 이동합니다.
+            차트 위에 커서를 올리면 위 카드가 그 날짜의 값으로 바뀝니다.
           </Text>
         </div>
 

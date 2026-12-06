@@ -171,7 +171,7 @@ export default function DrawdownCycleTimeline({ cycles, symbol, symbolName, inte
     setModelList({ status: 'idle' })
   }
 
-  // 🚨 React 규칙: 모든 훅은 early return 전에 최상단에 위치해야 합니다.
+  // 훅은 early return보다 위에 둔다.
   // 저장된 키가 있으면 모델 목록부터 받아 온다. 새로 연결한 키는 입력란에서 이미 확인했으므로 여기서 다시 부르지 않는다.
   useEffect(() => {
     const storedKey = readStoredGeminiApiKey()
@@ -362,17 +362,16 @@ export default function DrawdownCycleTimeline({ cycles, symbol, symbolName, inte
           </button>
         )}
 
-        {/* 최근 사이클 기준 재분석 추천 */}
+        {/* 현재 사이클 시작일부터 다시 계산 */}
         {recommendedStartDate && currentCycle && (
           <div className="flex flex-col gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4 dark:bg-emerald-950/20">
             <div className="flex items-center gap-2 text-sm">
               <TrendingDown className="h-4 w-4 text-emerald-500" />
-              <span className="font-semibold text-emerald-700 dark:text-emerald-400">💡 최근 사이클 기준 재분석 추천</span>
+              <span className="font-semibold text-emerald-700 dark:text-emerald-400">현재 사이클부터 다시 계산</span>
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              과거 20년 전의 극단적 하락 이벤트(워크아웃 등)가 현재 분석을 왜곡할 수 있습니다. 최근 사이클(
-              {formatDateShort(recommendedStartDate)}~) 기준으로 재분석하면 현재 상황에 훨씬 더 적합한 실질 리스크 판단이
-              가능합니다.
+              기간 앞쪽의 큰 하락은 낙폭 백분위와 평균에 계속 반영됩니다. 현재 사이클의 고점(
+              {formatDateShort(recommendedStartDate)})부터 다시 계산하면 그 이후 데이터만 씁니다.
             </p>
             <Button
               variant="outline"
@@ -380,7 +379,7 @@ export default function DrawdownCycleTimeline({ cycles, symbol, symbolName, inte
               className="w-fit border-emerald-500/30 font-bold text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-400"
               onClick={() => handleReanalyze(recommendedStartDate)}
             >
-              {formatDateShort(recommendedStartDate)}부터 재분석
+              {formatDateShort(recommendedStartDate)}부터 계산
               <ArrowRight className="ml-1 h-3 w-3" />
             </Button>
           </div>
