@@ -7,11 +7,11 @@ import { z } from 'zod'
 
 const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta'
 const LIST_MODELS_TIMEOUT_MS = 8_000
-const GENERATE_TIMEOUT_MS = 30_000
+// 생각(thinking) 단계가 있는 Flash 모델은 JSON 요약에 30초 넘게 걸리기도 한다 (2026-12-07 gemini-3.8-flash 실측).
+const GENERATE_TIMEOUT_MS = 60_000
 
 // 텍스트 요약에 맞지 않는 특수 용도 모델
 const NON_TEXT_MODEL_PATTERN = /(embedding|tts|image|audio|live|veo|imagen|aqa|robotics|computer-use)/i
-const UNSTABLE_MODEL_PATTERN = /(preview|exp|experimental)/i
 
 export interface GeminiModelOption {
   id: string
@@ -36,6 +36,8 @@ export interface GeminiError {
   httpStatus?: number
   /** Google이 보낸 오류 원문 (펼쳐 보기용) */
   detail?: string
+  /** 429일 때 분당 한도 초과인지. 분당이면 잠시 뒤 같은 모델로 다시 쓸 수 있다. */
+  isPerMinuteQuota?: boolean
 }
 
 export type GeminiResult<T> = { ok: true; value: T } | { ok: false; error: GeminiError }
@@ -104,10 +106,10 @@ function describeQuotaError(googleMessage: string, quota: QuotaDetails): string 
   const wait = quota.retryDelaySeconds !== null ? ` 약 ${formatRetryDelay(quota.retryDelaySeconds)} 뒤 다시 쓸 수 있습니다.` : ''
   const isFreeTier = quota.quotaIds.some((id) => /FreeTier/i.test(id)) || /free.?tier/i.test(googleMessage)
   if (isFreeTier && /limit:\s*0(?!\d)/.test(googleMessage)) {
-    return '이 모델은 무료 등급에서 쓸 수 없습니다. 모델 선택에서 Flash 모델을 고르거나, AI Studio에서 결제를 설정하세요.'
+    return '이 모델은 무료 등급에서 쓸 수 없습니다.'
   }
   if (quota.quotaIds.some((id) => /PerDay/i.test(id))) {
-    return `이 모델의 오늘 사용 한도를 다 썼습니다.${wait} 다른 모델을 고를 수도 있습니다.`
+    return `이 모델의 오늘 사용 한도를 다 썼습니다.${wait}`
   }
   if (quota.quotaIds.some((id) => /PerMinute/i.test(id))) {
     return `요청이 너무 잦아 분당 한도를 넘었습니다.${wait || ' 잠시 후 다시 시도하세요.'}`
@@ -187,10 +189,15 @@ async function classifyHttpError(response: Response): Promise<GeminiError> {
     return { kind: 'permission', message: '이 키로는 Gemini API를 호출할 권한이 없습니다.', detail }
   }
   if (response.status === 429) {
-    return { kind: 'quota', message: describeQuotaError(googleMessage, quota), detail }
+    return {
+      kind: 'quota',
+      message: describeQuotaError(googleMessage, quota),
+      detail,
+      isPerMinuteQuota: quota.quotaIds.some((id) => /PerMinute/i.test(id)),
+    }
   }
   if (response.status === 404) {
-    return { kind: 'model-not-found', message: '선택한 모델을 이 키로 사용할 수 없습니다. 다른 모델을 고르세요.', detail }
+    return { kind: 'model-not-found', message: '이 모델을 이 키로 사용할 수 없습니다.', detail }
   }
   if (response.status >= 500) {
     return { kind: 'server', message: 'Gemini 서버 오류입니다. 잠시 후 다시 시도하세요.', detail }
@@ -203,15 +210,26 @@ function extractVersion(modelId: string): number {
   return match ? Number(match[1]) : 0
 }
 
-/** 목록에서 기본으로 쓸 모델을 고른다: 정식 Flash(경량 제외) → 정식 모델 → 첫 번째 순. 같은 그룹이면 버전이 높은 쪽. */
-export function pickDefaultModel(models: GeminiModelOption[]): string | null {
-  const byVersionDesc = (a: GeminiModelOption, b: GeminiModelOption) =>
-    extractVersion(b.id) - extractVersion(a.id)
-  const stable = models.filter((m) => !UNSTABLE_MODEL_PATTERN.test(m.id))
-  const stableFlash = stable.filter((m) => /flash/i.test(m.id) && !/lite/i.test(m.id))
+// 정식 Flash / Flash-Lite만 쓴다. Pro는 무료 등급 한도가 0이고, 변형 모델(-customtools 등)은 용도가 다르다.
+const SEARCH_MODEL_ID_PATTERN = /^gemini-\d+(?:\.\d+)?-flash(?:-lite)?$/
 
-  const preferred = [...stableFlash].sort(byVersionDesc)[0] ?? [...stable].sort(byVersionDesc)[0]
-  return preferred?.id ?? models[0]?.id ?? null
+/**
+ * Google 검색 그라운딩 한도를 함께 쓰는 모델 묶음.
+ * 2026-12 AI Studio 한도표 기준 "Gemini 3 and newer"는 한 줄로 묶여 있고(무료 등급 하루 0회),
+ * Gemini 2.5·2는 버전별로 따로 잡혀 있다.
+ */
+export function groundingQuotaGroup(modelId: string): string {
+  const version = extractVersion(modelId)
+  return version >= 3 ? 'gemini-3+' : `gemini-${version}`
+}
+
+/** 원인 분석에 시도할 모델 순서: 버전이 높은 쪽 먼저, 같은 버전이면 Flash → Flash-Lite. */
+export function rankSearchModels(models: GeminiModelOption[]): string[] {
+  const isLite = (id: string) => (id.endsWith('-lite') ? 1 : 0)
+  return models
+    .map((m) => m.id)
+    .filter((id) => SEARCH_MODEL_ID_PATTERN.test(id))
+    .sort((a, b) => extractVersion(b) - extractVersion(a) || isLite(a) - isLite(b))
 }
 
 export async function listGeminiModels(apiKey: string): Promise<GeminiResult<GeminiModelOption[]>> {
@@ -276,6 +294,8 @@ export interface GroundedJsonRequest {
   prompt: string
   /** Gemini responseSchema (OpenAPI 부분 집합). 모델이 검색 도구와 함께 받지 못하면 빼고 다시 요청한다. */
   responseSchema: Record<string, unknown>
+  /** false면 Google 검색 없이 모델 지식만으로 답하게 한다. 기본값 true */
+  useGoogleSearch?: boolean
 }
 
 function toGroundingResult(metadata: z.infer<typeof groundingMetadataSchema> | undefined): GroundingResult {
@@ -310,7 +330,7 @@ async function postGenerateContent(
         headers: apiKeyHeaders(request.apiKey),
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: request.prompt }] }],
-          tools: [{ google_search: {} }],
+          ...(request.useGoogleSearch === false ? {} : { tools: [{ google_search: {} }] }),
           ...(withSchema
             ? { generationConfig: { responseMimeType: 'application/json', responseSchema: request.responseSchema } }
             : {}),
@@ -344,7 +364,7 @@ async function postGenerateContent(
 }
 
 /**
- * Google 검색 그라운딩을 켜고 JSON 응답을 요청한다.
+ * Google 검색 그라운딩을 켜고(useGoogleSearch: false면 끄고) JSON 응답을 요청한다.
  * 일부 모델은 검색 도구와 JSON 스키마를 함께 받지 않으므로, 400으로 거절되면 스키마 없이 한 번 더 요청한다.
  */
 export async function generateGroundedJson(request: GroundedJsonRequest): Promise<GeminiResult<GroundedGeneration>> {

@@ -2,18 +2,19 @@
 
 import { z } from 'zod'
 import type { AiCycleAnalysisResult } from '../lib/aiCycleService'
-import type { GeminiModelOption, GeminiResult } from '../lib/geminiClient'
+import type { GeminiResult } from '../lib/geminiClient'
 import type { CycleMarketContext } from '../lib/marketContext'
 
 export interface GeminiModelList {
-  models: GeminiModelOption[]
-  defaultModelId: string | null
+  /** Google 검색 원인 분석에 시도할 모델 순서 */
+  searchModelIds: string[]
 }
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}/)
 const symbolSchema = z.string().trim().min(1).max(40)
 const apiKeySchema = z.string().trim().min(1).max(200)
 const MAX_CYCLES = 30
+const MAX_MODELS = 20
 
 const cyclePeriodSchema = z.object({ peakDate: isoDate, troughDate: isoDate })
 
@@ -52,7 +53,10 @@ const analysisInputSchema = z.object({
   drawdown: z.number().min(-1).max(0),
   isCurrent: z.boolean(),
   marketContext: marketContextSchema.nullable(),
-  gemini: z.object({ apiKey: apiKeySchema, model: z.string().trim().min(1).max(100) }),
+  gemini: z.object({
+    apiKey: apiKeySchema,
+    models: z.array(z.string().trim().min(1).max(100)).min(1).max(MAX_MODELS),
+  }),
 })
 
 export type MarketContextsInput = z.infer<typeof marketContextsInputSchema>
@@ -78,8 +82,15 @@ export async function listGeminiModelsAction(apiKey: string): Promise<GeminiResu
   if (!parsedKey.success) {
     return { ok: false, error: { kind: 'invalid-key', message: 'Gemini API 키를 입력하세요.' } }
   }
-  const { listGeminiModels, pickDefaultModel } = await import('../lib/geminiClient')
+  const { listGeminiModels, rankSearchModels } = await import('../lib/geminiClient')
   const result = await listGeminiModels(parsedKey.data)
   if (!result.ok) return result
-  return { ok: true, value: { models: result.value, defaultModelId: pickDefaultModel(result.value) } }
+  const searchModelIds = rankSearchModels(result.value)
+  if (searchModelIds.length === 0) {
+    return {
+      ok: false,
+      error: { kind: 'model-not-found', message: '이 키로 Google 검색을 쓸 수 있는 Gemini Flash 모델이 없습니다.' },
+    }
+  }
+  return { ok: true, value: { searchModelIds } }
 }

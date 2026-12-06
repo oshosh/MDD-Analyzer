@@ -58,7 +58,7 @@ function FindCausePrompt({ hasGeminiKey, onFindCause }: { hasGeminiKey: boolean;
       <div className="flex flex-col gap-0.5">
         <span className="text-sm font-bold text-foreground">이 구간은 왜 떨어졌을까요?</span>
         <span className="text-xs leading-relaxed text-muted-foreground">
-          Gemini가 Google 검색으로 당시 사건을 찾아 종목 요인 · 시장 상황 · 날짜별 사건으로 정리하고 출처를 붙입니다.
+          Gemini가 당시 사건을 종목 요인 · 시장 상황 · 날짜별 사건으로 정리합니다. 결제를 설정한 키는 Google 검색 출처까지 붙습니다.
         </span>
       </div>
       <div className="flex shrink-0 flex-col items-start gap-0.5 sm:items-end">
@@ -90,47 +90,58 @@ export function CycleAnalysisResultView({
     return (
       <div className="flex items-center gap-2 py-2 text-xs font-semibold text-purple-600 dark:text-purple-400">
         <Loader2 className="h-4 w-4 shrink-0 animate-spin text-purple-500" />
-        <span>Gemini가 당시 사건을 검색하고 있습니다…</span>
+        <span>Gemini가 당시 상황을 정리하고 있습니다… 길게는 1분쯤 걸립니다.</span>
       </div>
     )
   }
 
   if (result.kind === 'ai-error') {
     return (
-      <div className="flex flex-col gap-2">
-        <div className="flex items-start gap-1.5 rounded-lg border border-red-500/30 bg-red-500/5 p-2.5 text-xs font-semibold text-red-700 dark:text-red-400">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <div className="flex min-w-0 flex-col gap-1">
-            <span>{result.message}</span>
+      <div className="flex flex-col gap-2 rounded-lg border border-red-500/25 bg-background/60 p-3">
+        <div className="flex items-start gap-2">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-500" />
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <p className="text-xs leading-relaxed font-semibold text-foreground sm:text-sm">{result.message}</p>
             {result.detail && (
-              <details className="font-normal text-red-700/80 dark:text-red-400/80">
-                <summary className="cursor-pointer select-none">Google 응답 원문</summary>
-                <p className="mt-1 max-h-40 overflow-auto font-mono text-[11px] break-all whitespace-pre-wrap">
-                  {result.detail}
-                </p>
+              <details className="text-[11px] text-muted-foreground">
+                <summary className="w-fit cursor-pointer select-none hover:text-foreground">Google 응답 원문</summary>
+                <p className="mt-1 max-h-40 overflow-auto font-mono break-all whitespace-pre-wrap">{result.detail}</p>
               </details>
             )}
           </div>
+          <Button variant="outline" size="sm" onClick={onFindCause} className="h-7 shrink-0 px-2.5 text-xs">
+            다시 시도
+          </Button>
         </div>
-        <Button variant="outline" size="sm" onClick={onFindCause} className="h-7 w-fit px-2.5 text-xs">
-          다시 시도
-        </Button>
-        <AiPromptResponseViewer
-          isOpen={isPromptOpen}
-          onToggle={onTogglePrompt}
-          model={result.model}
-          prompt={result.prompt}
-          rawResponse={result.rawResponse}
-        />
+        {result.rawResponse !== null && (
+          <AiPromptResponseViewer
+            isOpen={isPromptOpen}
+            onToggle={onTogglePrompt}
+            model={result.model}
+            prompt={result.prompt}
+            rawResponse={result.rawResponse}
+          />
+        )}
       </div>
     )
   }
 
+  const isSearchBased = result.basis === 'search'
   const isGrounded = result.sources.length > 0
   const hasFactors = result.companyFactors.length + result.marketFactors.length + result.keyDates.length > 0
 
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-purple-500/20 bg-purple-500/5 p-3">
+      {!isSearchBased && (
+        <div className="flex flex-col gap-0.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-2">
+          <span className="text-xs font-bold text-amber-800 dark:text-amber-300">검색 없이 작성 · 출처 없음</span>
+          <span className="text-[11px] leading-relaxed text-amber-900/80 dark:text-amber-200/80">
+            무료 키는 Google 검색을 쓸 수 없어 Gemini가 이미 알고 있는 내용으로 썼습니다. 틀린 내용이 있을 수 있고, 최근
+            사건은 모를 수 있으니 따로 확인하세요.
+          </span>
+        </div>
+      )}
+
       <div className="flex items-start gap-1.5">
         <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-purple-500" />
         <p className="text-sm font-bold text-purple-800 dark:text-purple-200">
@@ -159,9 +170,13 @@ export function CycleAnalysisResultView({
         </div>
       )}
 
-      {!hasFactors && <p className="text-xs text-muted-foreground">검색으로 확인된 구체적인 사건이 없습니다.</p>}
+      {!hasFactors && (
+        <p className="text-xs text-muted-foreground">
+          {isSearchBased ? '검색으로 확인된 구체적인 사건이 없습니다.' : 'Gemini가 확실히 아는 구체적인 사건이 없습니다.'}
+        </p>
+      )}
 
-      {isGrounded ? (
+      {!isSearchBased ? null : isGrounded ? (
         <div className="flex flex-col gap-1 border-t border-purple-500/15 pt-2">
           <span className="text-xs font-bold text-muted-foreground">출처</span>
           <ol className="flex flex-col gap-0.5">
@@ -189,7 +204,9 @@ export function CycleAnalysisResultView({
 
       {result.searchSuggestionsHtml && <SearchSuggestions html={result.searchSuggestionsHtml} />}
 
-      <p className="text-[11px] text-muted-foreground">{result.model} · Google 검색 기반 AI 요약 · 출처에서 사실을 확인하세요.</p>
+      <p className="text-[11px] text-muted-foreground">
+        {result.model} · {isSearchBased ? 'Google 검색 기반 AI 요약 · 출처에서 사실을 확인하세요.' : '모델 지식 기반 AI 요약'}
+      </p>
 
       <AiPromptResponseViewer
         isOpen={isPromptOpen}

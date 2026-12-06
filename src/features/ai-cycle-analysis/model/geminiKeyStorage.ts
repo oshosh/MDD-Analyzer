@@ -31,6 +31,7 @@ export function storeGeminiApiKey(apiKey: string | null): void {
   else localStorage.setItem(API_KEY_STORAGE_KEY, apiKey)
 }
 
+/** 마지막으로 원인 분석에 성공한 모델. 다음 분석에서 이 모델부터 시도한다. */
 export function readStoredGeminiModel(): string | null {
   return hasStorage() ? localStorage.getItem(MODEL_STORAGE_KEY) : null
 }

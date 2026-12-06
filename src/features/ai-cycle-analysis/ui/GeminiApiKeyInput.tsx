@@ -13,7 +13,6 @@ type ConnectState = { status: 'idle' } | { status: 'checking' } | { status: 'err
 
 interface GeminiApiKeyInputProps {
   apiKey: string | null
-  modelCount: number | null
   onConnected: (apiKey: string, modelList: GeminiModelList) => void
   onDisconnect: () => void
   /** 처음 그려질 때 입력란에 커서를 둔다 */
@@ -37,7 +36,7 @@ function StepNumber({ value }: { value: number }) {
   )
 }
 
-export function GeminiApiKeyInput({ apiKey, modelCount, onConnected, onDisconnect, autoFocus = false }: GeminiApiKeyInputProps) {
+export function GeminiApiKeyInput({ apiKey, onConnected, onDisconnect, autoFocus = false }: GeminiApiKeyInputProps) {
   const [draftKey, setDraftKey] = useState('')
   const [connectState, setConnectState] = useState<ConnectState>({ status: 'idle' })
   const [isAwaitingReturn, setIsAwaitingReturn] = useState(false)
@@ -78,18 +77,17 @@ export function GeminiApiKeyInput({ apiKey, modelCount, onConnected, onDisconnec
 
   if (apiKey) {
     return (
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-bold text-emerald-700 dark:text-emerald-400">
-          <CheckCircle2 className="h-3.5 w-3.5" />
-          Gemini 연결됨{modelCount !== null ? ` · 모델 ${modelCount}개` : ''} · …{apiKey.slice(-4)}
-        </span>
+      <div className="flex items-center gap-1 text-xs text-muted-foreground">
+        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+        <span>Gemini 연결됨 · …{apiKey.slice(-4)}</span>
         <Button
           variant="ghost"
           size="sm"
           onClick={onDisconnect}
-          className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+          aria-label="Gemini 키 삭제"
+          className="h-6 px-1.5 text-xs text-muted-foreground hover:text-foreground"
         >
-          <Trash2 className="mr-1 h-3 w-3" /> 키 삭제
+          <Trash2 className="h-3 w-3" />
         </Button>
       </div>
     )

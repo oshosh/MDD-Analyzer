@@ -13,7 +13,6 @@ import {
   type GeminiModelList,
 } from '../actions/actions'
 import type { AiCycleAnalysisResult } from '../lib/aiCycleService'
-import type { GeminiModelOption } from '../lib/geminiClient'
 import type { CycleMarketContext } from '../lib/marketContext'
 import {
   readStoredGeminiApiKey,
@@ -22,16 +21,16 @@ import {
   storeGeminiModel,
 } from '../model/geminiKeyStorage'
 import { GeminiApiKeyInput } from './GeminiApiKeyInput'
-import { GeminiModelSelector } from './GeminiModelSelector'
 import { CycleAnalysisResultView } from './CycleAnalysisResultView'
 import { CycleMarketContextView } from './CycleMarketContextView'
 
 const VISIBLE_CYCLE_COUNT = 3
 
-/** 전에 고른 모델이 목록에 있으면 그것을, 없으면 기본 모델을 쓴다. */
-function resolveSelectedModel(modelList: GeminiModelList): string | null {
-  const storedModel = readStoredGeminiModel()
-  return modelList.models.some((m) => m.id === storedModel) ? storedModel : modelList.defaultModelId
+/** 마지막으로 성공한 모델을 맨 앞에 두어 실패할 모델부터 다시 시도하지 않게 한다. */
+function orderSearchModels(searchModelIds: string[]): string[] {
+  const lastWorking = readStoredGeminiModel()
+  if (!lastWorking || !searchModelIds.includes(lastWorking)) return searchModelIds
+  return [lastWorking, ...searchModelIds.filter((id) => id !== lastWorking)]
 }
 
 function cycleKey(cycle: Pick<DrawdownCycle, 'peakDate' | 'troughDate'>): string {
@@ -46,7 +45,7 @@ type MarketContextState =
 type ModelListState =
   | { status: 'idle' }
   | { status: 'loading' }
-  | { status: 'ready'; models: GeminiModelOption[] }
+  | { status: 'ready'; searchModelIds: string[] }
   | { status: 'error'; message: string }
 
 interface DrawdownCycleTimelineProps {
@@ -91,31 +90,30 @@ export default function DrawdownCycleTimeline({ cycles, symbol, symbolName, inte
   const [isExpanded, setIsExpanded] = useState(false)
   const [apiKey, setApiKey] = useState<string | null>(null)
   const [modelList, setModelList] = useState<ModelListState>({ status: 'idle' })
-  const [selectedModel, setSelectedModel] = useState<string | null>(null)
   const [isConnectOpen, setIsConnectOpen] = useState(false)
   // 키가 없을 때 "원인 찾기"를 누른 구간. 연결이 끝나면 바로 분석한다.
   const [queuedCycleKey, setQueuedCycleKey] = useState<string | null>(null)
   const [marketContexts, setMarketContexts] = useState<MarketContextState>({ status: 'loading' })
-  // 결과는 종목·모델·구간별로 보관해 같은 구간을 다시 검색하지 않는다 (검색 횟수가 사용자 사용량이 된다).
+  // 결과는 종목·구간별로 보관해 같은 구간을 다시 검색하지 않는다 (검색 횟수가 사용자 사용량이 된다).
   const [aiResults, setAiResults] = useState<Record<string, AiCycleAnalysisResult>>({})
   const [pendingAiKeys, setPendingAiKeys] = useState<string[]>([])
   const [showPromptMap, setShowPromptMap] = useState<Record<string, boolean>>({})
   const connectPanelRef = useRef<HTMLDivElement>(null)
 
-  const geminiModel = apiKey !== null && modelList.status === 'ready' ? selectedModel : null
+  const searchModelIds = apiKey !== null && modelList.status === 'ready' ? modelList.searchModelIds : null
   const safeCycles = cycles ?? []
   const allCycleKeys = safeCycles.map(cycleKey).join(',')
 
-  function aiResultKey(model: string, cycle: Pick<DrawdownCycle, 'peakDate' | 'troughDate'>): string {
-    return `${symbol}|${model}|${cycleKey(cycle)}`
+  function aiResultKey(cycle: Pick<DrawdownCycle, 'peakDate' | 'troughDate'>): string {
+    return `${symbol}|${cycleKey(cycle)}`
   }
 
   function togglePrompt(key: string) {
     setShowPromptMap((prev) => ({ ...prev, [key]: !prev[key] }))
   }
 
-  async function analyzeCycle(cycle: DrawdownCycle, key: string, model: string) {
-    const resultKey = aiResultKey(model, cycle)
+  async function analyzeCycle(cycle: DrawdownCycle, key: string, modelIds: string[]) {
+    const resultKey = aiResultKey(cycle)
     setPendingAiKeys((prev) => [...prev, resultKey])
     setAiResults((prev) => {
       const next = { ...prev }
@@ -131,8 +129,9 @@ export default function DrawdownCycleTimeline({ cycles, symbol, symbolName, inte
         drawdown: cycle.drawdown,
         isCurrent: cycle.isCurrent,
         marketContext: marketContexts.status === 'ready' ? (marketContexts.contexts[cycleKey(cycle)] ?? null) : null,
-        gemini: { apiKey: key, model },
+        gemini: { apiKey: key, models: orderSearchModels(modelIds) },
       })
+      if (result.kind === 'ai') storeGeminiModel(result.model)
       setAiResults((prev) => ({ ...prev, [resultKey]: result }))
     } catch (error) {
       console.error('[DrawdownCycleTimeline] Gemini 요약 요청 실패:', error)
@@ -147,8 +146,8 @@ export default function DrawdownCycleTimeline({ cycles, symbol, symbolName, inte
   }
 
   function handleFindCause(cycle: DrawdownCycle) {
-    if (apiKey !== null && geminiModel !== null) {
-      void analyzeCycle(cycle, apiKey, geminiModel)
+    if (apiKey !== null && searchModelIds !== null) {
+      void analyzeCycle(cycle, apiKey, searchModelIds)
       return
     }
     setQueuedCycleKey(cycleKey(cycle))
@@ -158,26 +157,18 @@ export default function DrawdownCycleTimeline({ cycles, symbol, symbolName, inte
   function handleConnected(nextKey: string, nextModelList: GeminiModelList) {
     storeGeminiApiKey(nextKey)
     setApiKey(nextKey)
-    const model = resolveSelectedModel(nextModelList)
-    setSelectedModel(model)
-    setModelList({ status: 'ready', models: nextModelList.models })
+    setModelList({ status: 'ready', searchModelIds: nextModelList.searchModelIds })
     setIsConnectOpen(false)
 
     const queuedCycle = safeCycles.find((c) => cycleKey(c) === queuedCycleKey)
     setQueuedCycleKey(null)
-    if (queuedCycle && model) void analyzeCycle(queuedCycle, nextKey, model)
+    if (queuedCycle) void analyzeCycle(queuedCycle, nextKey, nextModelList.searchModelIds)
   }
 
   function handleDisconnect() {
     storeGeminiApiKey(null)
     setApiKey(null)
     setModelList({ status: 'idle' })
-    setSelectedModel(null)
-  }
-
-  function handleModelChange(model: string) {
-    storeGeminiModel(model)
-    setSelectedModel(model)
   }
 
   // 🚨 React 규칙: 모든 훅은 early return 전에 최상단에 위치해야 합니다.
@@ -192,8 +183,7 @@ export default function DrawdownCycleTimeline({ cycles, symbol, symbolName, inte
       .then((result) => {
         if (!isActive) return
         if (result.ok) {
-          setSelectedModel(resolveSelectedModel(result.value))
-          setModelList({ status: 'ready', models: result.value.models })
+          setModelList({ status: 'ready', searchModelIds: result.value.searchModelIds })
         } else {
           setModelList({ status: 'error', message: result.error.message })
         }
@@ -274,21 +264,9 @@ export default function DrawdownCycleTimeline({ cycles, symbol, symbolName, inte
             AI 원인 분석 켜기
           </Button>
         ) : (
-          <div className="flex shrink-0 flex-col items-start gap-1.5 self-start sm:items-end">
-            {modelList.status === 'ready' && (
-              <GeminiModelSelector models={modelList.models} selectedModel={selectedModel} onModelChange={handleModelChange} />
-            )}
-            {modelList.status === 'loading' && (
-              <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" /> Gemini 모델 목록을 불러오는 중…
-              </span>
-            )}
-            <GeminiApiKeyInput
-              apiKey={apiKey}
-              modelCount={modelList.status === 'ready' ? modelList.models.length : null}
-              onConnected={handleConnected}
-              onDisconnect={handleDisconnect}
-            />
+          <div className="flex shrink-0 items-center gap-2 self-start">
+            {modelList.status === 'loading' && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
+            <GeminiApiKeyInput apiKey={apiKey} onConnected={handleConnected} onDisconnect={handleDisconnect} />
           </div>
         )}
       </CardHeader>
@@ -315,7 +293,6 @@ export default function DrawdownCycleTimeline({ cycles, symbol, symbolName, inte
             </div>
             <GeminiApiKeyInput
               apiKey={null}
-              modelCount={null}
               onConnected={handleConnected}
               onDisconnect={handleDisconnect}
               autoFocus
@@ -326,7 +303,7 @@ export default function DrawdownCycleTimeline({ cycles, symbol, symbolName, inte
         <div className="flex flex-col gap-3">
           {visibleCycles.map((cycle, idx) => {
             const key = cycleKey(cycle)
-            const resultKey = geminiModel ? aiResultKey(geminiModel, cycle) : null
+            const resultKey = aiResultKey(cycle)
             const context = marketContexts.status === 'ready' ? marketContexts.contexts[key] : undefined
 
             return (
@@ -334,7 +311,7 @@ export default function DrawdownCycleTimeline({ cycles, symbol, symbolName, inte
                 key={key}
                 className={`flex flex-col gap-3 rounded-xl border p-4 ${getDrawdownBg(cycle.drawdown)} ${cycle.isCurrent ? 'ring-2 ring-amber-500/40' : ''}`}
               >
-                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b pb-2">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                     <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-amber-500 text-xs font-bold text-white">
                       {firstVisibleNumber + idx}
@@ -355,8 +332,8 @@ export default function DrawdownCycleTimeline({ cycles, symbol, symbolName, inte
                 <CycleMarketContextView context={context} isLoading={marketContexts.status === 'loading'} />
 
                 <CycleAnalysisResultView
-                  result={resultKey ? aiResults[resultKey] : undefined}
-                  isLoading={resultKey !== null && pendingAiKeys.includes(resultKey)}
+                  result={aiResults[resultKey]}
+                  isLoading={pendingAiKeys.includes(resultKey)}
                   hasGeminiKey={apiKey !== null}
                   onFindCause={() => handleFindCause(cycle)}
                   isPromptOpen={!!showPromptMap[key]}

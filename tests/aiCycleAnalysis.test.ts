@@ -10,7 +10,8 @@ import {
   formatRetryDelay,
   generateGroundedJson,
   listGeminiModels,
-  pickDefaultModel,
+  groundingQuotaGroup,
+  rankSearchModels,
   type GroundingResult,
 } from '@features/ai-cycle-analysis/lib/geminiClient'
 import type { CycleMarketContext } from '@features/ai-cycle-analysis/lib/marketContext'
@@ -142,26 +143,32 @@ describe('Gemini 모델 목록', () => {
     })
   })
 
-  it('prefers the newest stable non-lite Flash model', () => {
+  it('ranks only plain Flash / Flash-Lite models, newest first and Flash before Lite', () => {
     const models = [
-      { id: 'gemini-8.0-flash', displayName: '' },
-      { id: 'gemini-9.0-flash-lite', displayName: '' },
-      { id: 'gemini-9.0-pro', displayName: '' },
-      { id: 'gemini-9.5-flash-preview', displayName: '' },
-      { id: 'gemini-9.0-flash', displayName: '' },
+      { id: 'gemini-2.5-flash-lite', displayName: '' },
+      { id: 'gemini-3.8-flash', displayName: '' },
+      { id: 'gemini-3.1-pro', displayName: '' },
+      { id: 'gemini-3.1-pro-preview-customtools', displayName: '' },
+      { id: 'gemini-3.5-flash-lite', displayName: '' },
+      { id: 'gemini-4-neon', displayName: '' },
+      { id: 'gemini-3.8-flash-preview', displayName: '' },
+      { id: 'gemini-3.5-flash', displayName: '' },
     ]
-    expect(pickDefaultModel(models)).toBe('gemini-9.0-flash')
+    expect(rankSearchModels(models)).toEqual([
+      'gemini-3.8-flash',
+      'gemini-3.5-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-2.5-flash-lite',
+    ])
+    expect(rankSearchModels([{ id: 'gemini-3.1-pro', displayName: '' }])).toEqual([])
   })
 
-  it('falls back to the newest stable model when there is no Flash', () => {
-    expect(
-      pickDefaultModel([
-        { id: 'gemini-9-carbon-preview', displayName: '' },
-        { id: 'gemini-8-neon', displayName: '' },
-        { id: 'gemini-9-neon', displayName: '' },
-      ])
-    ).toBe('gemini-9-neon')
-    expect(pickDefaultModel([])).toBeNull()
+  it('puts every Gemini 3+ model in one search quota group and keeps 2.x apart', () => {
+    expect(groundingQuotaGroup('gemini-3.8-flash')).toBe('gemini-3+')
+    expect(groundingQuotaGroup('gemini-3-flash')).toBe('gemini-3+')
+    expect(groundingQuotaGroup('gemini-4-flash')).toBe('gemini-3+')
+    expect(groundingQuotaGroup('gemini-2.5-flash-lite')).toBe('gemini-2.5')
+    expect(groundingQuotaGroup('gemini-2-flash')).toBe('gemini-2')
   })
 })
 
@@ -238,7 +245,7 @@ describe('generateGroundedJson', () => {
       error: {
         kind: 'quota',
         httpStatus: 429,
-        message: '이 모델의 오늘 사용 한도를 다 썼습니다. 약 37초 뒤 다시 쓸 수 있습니다. 다른 모델을 고를 수도 있습니다.',
+        message: '이 모델의 오늘 사용 한도를 다 썼습니다. 약 37초 뒤 다시 쓸 수 있습니다.',
         detail: expect.stringContaining('429: You exceeded your current quota.'),
       },
     })
@@ -349,7 +356,7 @@ describe('attachSources', () => {
 })
 
 describe('analyzeDrawdownCycle', () => {
-  const gemini = { apiKey: TEST_API_KEY, model: MODEL }
+  const gemini = { apiKey: TEST_API_KEY, models: [MODEL] }
 
   it('splits the answer into company, market and date factors with source numbers', async () => {
     stubFetch(() => groundedResponse(SUMMARY_TEXT))
@@ -373,10 +380,17 @@ describe('analyzeDrawdownCycle', () => {
     expect(result.rawResponse).toBe(SUMMARY_TEXT)
   })
 
-  it('surfaces the Gemini failure instead of a canned explanation', async () => {
-    stubFetch(() => jsonResponse({ error: { code: 403, message: 'Request had insufficient authentication scopes.' } }, 403))
+  it('surfaces the Gemini failure instead of a canned explanation, without trying other models', async () => {
+    const fetcher = stubFetch(() =>
+      jsonResponse({ error: { code: 403, message: 'Request had insufficient authentication scopes.' } }, 403)
+    )
 
-    const result = await analyzeDrawdownCycle(QLD_CYCLE, QLD_CONTEXT, gemini)
+    const result = await analyzeDrawdownCycle(QLD_CYCLE, QLD_CONTEXT, {
+      apiKey: TEST_API_KEY,
+      models: [MODEL, 'gemini-2.5-flash-lite'],
+    })
+
+    expect(fetcher).toHaveBeenCalledTimes(1)
 
     expect(result).toMatchObject({
       kind: 'ai-error',
@@ -386,6 +400,153 @@ describe('analyzeDrawdownCycle', () => {
     })
     // 이전 버전이 실패 시 만들던 대체 문장이 다시 나오면 안 된다.
     expect(JSON.stringify(result)).not.toMatch(/구조적 악재 둔화|200 OK \(Gemini Pro Engine\)/)
+  })
+
+  // 2026-12-07 무료 등급 키로 gemini-3.8-flash + Google 검색을 호출했을 때 실제로 받은 응답 (세부 정보 없음)
+  const FREE_TIER_SEARCH_429 = {
+    error: {
+      code: 429,
+      message:
+        'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits.',
+      status: 'RESOURCE_EXHAUSTED',
+    },
+  }
+
+  it('skips the rest of the Gemini 3+ search group after a quota error and answers with a 2.5 model', async () => {
+    const fetcher = stubFetch((url) =>
+      url.includes('gemini-2.5-flash-lite') ? groundedResponse(SUMMARY_TEXT) : jsonResponse(FREE_TIER_SEARCH_429, 429)
+    )
+
+    const result = await analyzeDrawdownCycle(QLD_CYCLE, QLD_CONTEXT, {
+      apiKey: TEST_API_KEY,
+      models: ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite'],
+    })
+
+    expect(fetcher.mock.calls.map(([url]) => String(url).match(/models\/([^:]+)/)?.[1])).toEqual([
+      'gemini-3.8-flash',
+      'gemini-2.5-flash-lite',
+    ])
+    expect(result).toMatchObject({ kind: 'ai', model: 'gemini-2.5-flash-lite', basis: 'search' })
+  })
+
+  it('answers without search on a free key: Gemini 3+ search is 0 and 2.5 is closed to new keys', async () => {
+    // 2026-12-07 실제 상황 재현: 검색을 켜면 3.8 Flash는 429, 2.5 계열은 404. 검색을 끄면 3.8 Flash가 답한다.
+    const fetcher = stubFetch((url, init) => {
+      const usesSearch = String(init?.body).includes('google_search')
+      if (url.includes('gemini-2.5')) {
+        return jsonResponse({ error: { code: 404, message: 'This model is no longer available to new users.' } }, 404)
+      }
+      return usesSearch ? jsonResponse(FREE_TIER_SEARCH_429, 429) : jsonResponse({ candidates: [{ content: { parts: [{ text: SUMMARY_TEXT }] } }] })
+    })
+
+    const result = await analyzeDrawdownCycle(QLD_CYCLE, QLD_CONTEXT, {
+      apiKey: TEST_API_KEY,
+      models: ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'],
+    })
+
+    // 검색: 3.8(429) → 3.x 묶음 건너뜀 → 2.5 두 개(404), 검색 없이: 3.8 성공
+    expect(fetcher).toHaveBeenCalledTimes(4)
+    expect(String(fetcher.mock.calls[3]?.[1]?.body)).not.toContain('google_search')
+    expect(result).toMatchObject({ kind: 'ai', model: 'gemini-3.8-flash', basis: 'model-knowledge', sources: [] })
+    if (result.kind !== 'ai') return
+    expect(result.prompt).toContain('검색 도구 없이')
+    expect(result.prompt).toContain('추측하지 마세요')
+    expect(result.prompt).not.toContain('Google 검색으로')
+    expect(result.headline.sourceNumbers).toEqual([])
+  })
+
+  it('says the daily Gemini quota is used up when even the no-search answer fails, listing every attempt', async () => {
+    const fetcher = stubFetch(() => jsonResponse(FREE_TIER_SEARCH_429, 429))
+
+    const result = await analyzeDrawdownCycle(QLD_CYCLE, QLD_CONTEXT, {
+      apiKey: TEST_API_KEY,
+      models: ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-2.5-flash-lite'],
+    })
+
+    // 검색: 3.8, 2.5-lite / 검색 없이: Lite 먼저 2.5-lite, 3.8, 3.5 (검색 없이 쓰는 한도는 모델마다 따로다)
+    expect(fetcher).toHaveBeenCalledTimes(5)
+    expect(result).toMatchObject({
+      kind: 'ai-error',
+      errorKind: 'quota',
+      message: expect.stringContaining('오늘 Gemini 무료 사용량을 다 썼습니다'),
+    })
+    if (result.kind !== 'ai-error') return
+    expect(result.detail?.split('\n').map((line) => line.split(' → ')[0])).toEqual([
+      'gemini-3.8-flash',
+      'gemini-2.5-flash-lite',
+      'gemini-2.5-flash-lite (검색 없이)',
+      'gemini-3.8-flash (검색 없이)',
+      'gemini-3.5-flash (검색 없이)',
+    ])
+  })
+
+  it('moves past a busy model (503) and skips models that were closed (404) during search', async () => {
+    const fetcher = stubFetch((url, init) => {
+      if (url.includes('gemini-2.5')) {
+        return jsonResponse({ error: { code: 404, message: 'This model is no longer available to new users.' } }, 404)
+      }
+      if (String(init?.body).includes('google_search')) return jsonResponse(FREE_TIER_SEARCH_429, 429)
+      if (url.includes('gemini-3.5-flash-lite')) {
+        return jsonResponse({ error: { code: 503, message: 'This model is currently experiencing high demand.' } }, 503)
+      }
+      return jsonResponse({ candidates: [{ content: { parts: [{ text: SUMMARY_TEXT }] } }] })
+    })
+
+    const result = await analyzeDrawdownCycle(QLD_CYCLE, QLD_CONTEXT, {
+      apiKey: TEST_API_KEY,
+      models: ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-3.5-flash-lite'],
+    })
+
+    expect(fetcher.mock.calls.map(([url]) => String(url).match(/models\/([^:]+)/)?.[1])).toEqual([
+      'gemini-3.8-flash', // 검색 429
+      'gemini-2.5-flash', // 검색 404
+      'gemini-3.5-flash-lite', // 검색 없이 Lite 먼저 → 503
+      'gemini-3.8-flash', // 검색 없이 성공 (2.5는 다시 부르지 않음)
+    ])
+    expect(result).toMatchObject({ kind: 'ai', model: 'gemini-3.8-flash', basis: 'model-knowledge' })
+  })
+
+  it('does not fall back to a no-search answer for a key or permission error', async () => {
+    const fetcher = stubFetch(() =>
+      jsonResponse({ error: { code: 400, message: 'API key not valid. Please pass a valid API key.' } }, 400)
+    )
+
+    const result = await analyzeDrawdownCycle(QLD_CYCLE, QLD_CONTEXT, {
+      apiKey: TEST_API_KEY,
+      models: ['gemini-3.8-flash', 'gemini-2.5-flash-lite'],
+    })
+
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(result).toMatchObject({ kind: 'ai-error', errorKind: 'invalid-key' })
+  })
+
+  it('stops on a per-minute limit and keeps the wait-time message', async () => {
+    const fetcher = stubFetch(() =>
+      jsonResponse(
+        {
+          error: {
+            code: 429,
+            message: 'Quota exceeded.',
+            details: [
+              {
+                '@type': 'type.googleapis.com/google.rpc.QuotaFailure',
+                violations: [{ quotaId: 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier' }],
+              },
+              { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '12s' },
+            ],
+          },
+        },
+        429
+      )
+    )
+
+    const result = await analyzeDrawdownCycle(QLD_CYCLE, QLD_CONTEXT, {
+      apiKey: TEST_API_KEY,
+      models: ['gemini-3.8-flash', 'gemini-2.5-flash-lite'],
+    })
+
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(result).toMatchObject({ kind: 'ai-error', message: expect.stringContaining('분당 한도') })
   })
 
   it('reports a non-JSON answer as an error and keeps the raw text', async () => {
