@@ -17,7 +17,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from '@shared/ui/card'
 import { Button } from '@shared/ui/button'
 import type { DrawdownCycle } from '@entities/mdd'
-import { getAiCycleAnalysisAction, listGeminiModelsAction } from '../actions/actions'
+import { getAiCycleAnalysisAction, listGeminiModelsAction, type GeminiModelList } from '../actions/actions'
 import type { AiCycleAnalysisResult } from '../lib/aiCycleService'
 import type { GeminiModelOption } from '../lib/geminiClient'
 import {
@@ -29,6 +29,12 @@ import {
 import { GeminiApiKeyInput } from './GeminiApiKeyInput'
 import { GeminiModelSelector } from './GeminiModelSelector'
 import { CycleAnalysisResultView } from './CycleAnalysisResultView'
+
+/** 전에 고른 모델이 목록에 있으면 그것을, 없으면 기본 모델을 쓴다. */
+function resolveSelectedModel(modelList: GeminiModelList): string | null {
+  const storedModel = readStoredGeminiModel()
+  return modelList.models.some((m) => m.id === storedModel) ? storedModel : modelList.defaultModelId
+}
 
 type ModelListState =
   | { status: 'idle' }
@@ -97,9 +103,18 @@ export default function DrawdownCycleTimeline({
     setShowPromptMap((prev) => ({ ...prev, [key]: !prev[key] }))
   }
 
-  function handleApiKeyChange(nextKey: string | null) {
+  function handleConnected(nextKey: string, nextModelList: GeminiModelList) {
     storeGeminiApiKey(nextKey)
     setApiKey(nextKey)
+    setSelectedModel(resolveSelectedModel(nextModelList))
+    setModelList({ status: 'ready', models: nextModelList.models })
+  }
+
+  function handleDisconnect() {
+    storeGeminiApiKey(null)
+    setApiKey(null)
+    setModelList({ status: 'idle' })
+    setSelectedModel(null)
   }
 
   function handleModelChange(model: string) {
@@ -113,31 +128,23 @@ export default function DrawdownCycleTimeline({
     !isKeyRead || (apiKey !== null && (modelList.status === 'idle' || modelList.status === 'loading'))
 
   // 🚨 React 규칙: 모든 훅은 early return 전에 최상단에 위치해야 합니다.
+  // 저장된 키가 있으면 모델 목록부터 받아 온다. 새로 연결한 키는 입력란에서 이미 확인했으므로 여기서 다시 부르지 않는다.
   useEffect(() => {
-    setApiKey(readStoredGeminiApiKey())
+    const storedKey = readStoredGeminiApiKey()
+    setApiKey(storedKey)
     setIsKeyRead(true)
-  }, [])
-
-  useEffect(() => {
-    if (apiKey === null) {
-      setModelList({ status: 'idle' })
-      setSelectedModel(null)
-      return
-    }
+    if (storedKey === null) return
     let isActive = true
     setModelList({ status: 'loading' })
-    listGeminiModelsAction(apiKey)
+    listGeminiModelsAction(storedKey)
       .then((result) => {
         if (!isActive) return
-        if (!result.ok) {
+        if (result.ok) {
+          setSelectedModel(resolveSelectedModel(result.value))
+          setModelList({ status: 'ready', models: result.value.models })
+        } else {
           setModelList({ status: 'error', message: result.error.message })
-          setSelectedModel(null)
-          return
         }
-        const storedModel = readStoredGeminiModel()
-        const isStoredAvailable = result.value.models.some((m) => m.id === storedModel)
-        setSelectedModel(isStoredAvailable ? storedModel : result.value.defaultModelId)
-        setModelList({ status: 'ready', models: result.value.models })
       })
       .catch(() => {
         if (isActive) setModelList({ status: 'error', message: 'Gemini 모델 목록을 불러오지 못했습니다.' })
@@ -145,7 +152,7 @@ export default function DrawdownCycleTimeline({
     return () => {
       isActive = false
     }
-  }, [apiKey])
+  }, [])
 
   useEffect(() => {
     if (!cycles || cycles.length < 2 || isWaitingForModels) return
@@ -366,13 +373,17 @@ export default function DrawdownCycleTimeline({
                 </p>
               )}
 
-              <div className="flex flex-col gap-2 border-t border-purple-500/10 pt-2 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex flex-col gap-2 border-t border-purple-500/10 pt-3">
+                <GeminiApiKeyInput
+                  apiKey={apiKey}
+                  modelCount={modelList.status === 'ready' ? modelList.models.length : null}
+                  onConnected={handleConnected}
+                  onDisconnect={handleDisconnect}
+                />
                 <span className="text-[11px] leading-relaxed text-muted-foreground">
-                  키는 이 브라우저에만 저장되고, 요약을 요청할 때만 서버를 거쳐 Gemini로 전달됩니다.
-                  <br />
-                  사용량과 요금은 키를 발급한 본인의 Google 계정에 집계됩니다.
+                  키는 이 브라우저에만 저장되고, 요약을 요청할 때만 서버를 거쳐 Gemini로 전달됩니다. 사용량과 요금은
+                  키를 만든 본인의 Google 계정에 집계됩니다.
                 </span>
-                <GeminiApiKeyInput apiKey={apiKey} onApiKeyChange={handleApiKeyChange} />
               </div>
             </div>
           </div>
