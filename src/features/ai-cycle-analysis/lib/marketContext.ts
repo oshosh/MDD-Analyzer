@@ -126,3 +126,50 @@ export function buildCycleMarketContext(input: CycleMarketInput): CycleMarketCon
     sharpDropDays,
   }
 }
+
+export interface MarketComparisonSentences {
+  /** 예: "같은 기간 S&P 500 -19.5%, 이 종목(달러 기준) -63.8%로 시장보다 44.3%p 더 떨어졌습니다." */
+  benchmark: string | null
+  /** 미국 자산의 환율 효과. 원화 자산이거나 환율 변동이 거의 없으면 null */
+  fx: string | null
+}
+
+// 0.5%p 미만 차이는 "비슷하게"로 본다.
+const SIMILAR_THRESHOLD = 0.005
+
+function percentText(value: number): string {
+  const percent = value * 100
+  return `${percent > 0 ? '+' : ''}${percent.toFixed(1)}%`
+}
+
+/** 계산된 비교 수치를 해석 없이 읽기 쉬운 문장으로 옮긴다. */
+export function describeMarketComparison(context: CycleMarketContext): MarketComparisonSentences {
+  const primary = context.benchmarks.find((b) => b.change !== null)
+  let benchmark: string | null = null
+
+  if (primary && primary.change !== null && context.assetChange !== null) {
+    const others = context.benchmarks
+      .filter((b) => b.id !== primary.id && b.change !== null)
+      .map((b) => `${b.label} ${percentText(b.change ?? 0)}`)
+    const marketText = [`${primary.label} ${percentText(primary.change)}`, ...others].join(' · ')
+    const assetLabel = context.assetCurrency === 'USD' ? '이 종목(달러 기준)' : '이 종목'
+    const gapPoints = Math.abs(context.assetChange - primary.change) * 100
+    const gapText =
+      gapPoints < SIMILAR_THRESHOLD * 100
+        ? `${primary.label}만큼 움직였습니다.`
+        : context.assetChange < primary.change
+          ? `${primary.label}보다 ${gapPoints.toFixed(1)}%p 더 떨어졌습니다.`
+          : `${primary.label}보다 ${gapPoints.toFixed(1)}%p 덜 떨어졌습니다.`
+    benchmark = `같은 기간 ${marketText}, ${assetLabel} ${percentText(context.assetChange)}로 ${gapText}`
+  }
+
+  let fx: string | null = null
+  if (context.fxChange !== null && Math.abs(context.fxChange) >= SIMILAR_THRESHOLD) {
+    fx =
+      context.fxChange > 0
+        ? `원/달러 환율이 ${percentText(context.fxChange)} 올라 원화 기준 손실은 달러 기준보다 작았습니다.`
+        : `원/달러 환율이 ${percentText(context.fxChange)} 내려 원화 기준 손실이 달러 기준보다 커졌습니다.`
+  }
+
+  return { benchmark, fx }
+}

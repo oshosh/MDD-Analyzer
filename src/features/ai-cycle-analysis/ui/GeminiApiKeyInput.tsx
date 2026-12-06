@@ -16,6 +16,8 @@ interface GeminiApiKeyInputProps {
   modelCount: number | null
   onConnected: (apiKey: string, modelList: GeminiModelList) => void
   onDisconnect: () => void
+  /** 처음 그려질 때 입력란에 커서를 둔다 */
+  autoFocus?: boolean
 }
 
 /** AI Studio 화면의 버튼 이름을 실제 버튼처럼 보여 준다. */
@@ -35,11 +37,15 @@ function StepNumber({ value }: { value: number }) {
   )
 }
 
-export function GeminiApiKeyInput({ apiKey, modelCount, onConnected, onDisconnect }: GeminiApiKeyInputProps) {
+export function GeminiApiKeyInput({ apiKey, modelCount, onConnected, onDisconnect, autoFocus = false }: GeminiApiKeyInputProps) {
   const [draftKey, setDraftKey] = useState('')
   const [connectState, setConnectState] = useState<ConnectState>({ status: 'idle' })
   const [isAwaitingReturn, setIsAwaitingReturn] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (autoFocus) inputRef.current?.focus()
+  }, [autoFocus])
 
   // AI Studio 탭에서 돌아오면 바로 붙여 넣을 수 있게 입력란에 커서를 둔다.
   useEffect(() => {

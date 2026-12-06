@@ -1,6 +1,7 @@
 'use client'
 
 import { AlertCircle, ExternalLink, Loader2, Sparkles } from 'lucide-react'
+import { Button } from '@shared/ui/button'
 import type { AiCycleAnalysisResult, SourcedText } from '../lib/aiCycleService'
 import type { GroundingSource } from '../lib/geminiClient'
 import { AiPromptResponseViewer } from './AiPromptResponseViewer'
@@ -45,14 +46,47 @@ function FactorList({ title, items, sources }: { title: string; items: SourcedTe
 interface CycleAnalysisResultViewProps {
   result: AiCycleAnalysisResult | undefined
   isLoading: boolean
+  hasGeminiKey: boolean
+  onFindCause: () => void
   isPromptOpen: boolean
   onTogglePrompt: () => void
 }
 
-/** 사용자 Gemini 키로 만든 Google 검색 기반 요약 */
-export function CycleAnalysisResultView({ result, isLoading, isPromptOpen, onTogglePrompt }: CycleAnalysisResultViewProps) {
+function FindCausePrompt({ hasGeminiKey, onFindCause }: { hasGeminiKey: boolean; onFindCause: () => void }) {
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-dashed border-purple-500/40 bg-background/60 p-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-0.5">
+        <span className="text-sm font-bold text-foreground">이 구간은 왜 떨어졌을까요?</span>
+        <span className="text-xs leading-relaxed text-muted-foreground">
+          Gemini가 Google 검색으로 당시 사건을 찾아 종목 요인 · 시장 상황 · 날짜별 사건으로 정리하고 출처를 붙입니다.
+        </span>
+      </div>
+      <div className="flex shrink-0 flex-col items-start gap-0.5 sm:items-end">
+        <Button
+          size="sm"
+          onClick={onFindCause}
+          className="h-8 bg-purple-600 px-3 text-xs font-bold text-white hover:bg-purple-700"
+        >
+          <Sparkles className="mr-1 h-3.5 w-3.5" />
+          Gemini로 원인 찾기
+        </Button>
+        {!hasGeminiKey && <span className="text-[11px] text-muted-foreground">무료로 발급받는 Gemini 키가 필요합니다</span>}
+      </div>
+    </div>
+  )
+}
+
+/** 구간별 Gemini 원인 분석: 요청 전 안내, 진행 중, 결과, 오류 */
+export function CycleAnalysisResultView({
+  result,
+  isLoading,
+  hasGeminiKey,
+  onFindCause,
+  isPromptOpen,
+  onTogglePrompt,
+}: CycleAnalysisResultViewProps) {
   if (!result) {
-    if (!isLoading) return null
+    if (!isLoading) return <FindCausePrompt hasGeminiKey={hasGeminiKey} onFindCause={onFindCause} />
     return (
       <div className="flex items-center gap-2 py-2 text-xs font-semibold text-purple-600 dark:text-purple-400">
         <Loader2 className="h-4 w-4 shrink-0 animate-spin text-purple-500" />
@@ -78,6 +112,9 @@ export function CycleAnalysisResultView({ result, isLoading, isPromptOpen, onTog
             )}
           </div>
         </div>
+        <Button variant="outline" size="sm" onClick={onFindCause} className="h-7 w-fit px-2.5 text-xs">
+          다시 시도
+        </Button>
         <AiPromptResponseViewer
           isOpen={isPromptOpen}
           onToggle={onTogglePrompt}

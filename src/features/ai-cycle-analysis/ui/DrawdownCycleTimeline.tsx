@@ -2,18 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import {
-  AlertTriangle,
-  ArrowRight,
-  ChevronDown,
-  ChevronUp,
-  TrendingDown,
-  Search,
-  BarChart2,
-  Info,
-  Sparkles,
-  Loader2,
-} from 'lucide-react'
+import { AlertTriangle, ArrowRight, ChevronDown, ChevronUp, Loader2, Sparkles, TrendingDown } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@shared/ui/card'
 import { Button } from '@shared/ui/button'
 import type { DrawdownCycle } from '@entities/mdd'
@@ -37,13 +26,13 @@ import { GeminiModelSelector } from './GeminiModelSelector'
 import { CycleAnalysisResultView } from './CycleAnalysisResultView'
 import { CycleMarketContextView } from './CycleMarketContextView'
 
+const VISIBLE_CYCLE_COUNT = 3
+
 /** 전에 고른 모델이 목록에 있으면 그것을, 없으면 기본 모델을 쓴다. */
 function resolveSelectedModel(modelList: GeminiModelList): string | null {
   const storedModel = readStoredGeminiModel()
   return modelList.models.some((m) => m.id === storedModel) ? storedModel : modelList.defaultModelId
 }
-
-const BLOCKING_ERROR_KINDS = new Set<string>(['invalid-key', 'permission', 'quota', 'model-not-found'])
 
 function cycleKey(cycle: Pick<DrawdownCycle, 'peakDate' | 'troughDate'>): string {
   return `${cycle.peakDate}-${cycle.troughDate}`
@@ -71,9 +60,6 @@ function formatPrice(price: number): string {
   if (price >= 1_000_000) {
     return `₩${(price / 10_000).toLocaleString('ko-KR', { maximumFractionDigits: 0 })}만`
   }
-  if (price >= 10_000) {
-    return `₩${price.toLocaleString('ko-KR', { maximumFractionDigits: 0 })}`
-  }
   if (price >= 100) {
     return `₩${price.toLocaleString('ko-KR', { maximumFractionDigits: 0 })}`
   }
@@ -99,35 +85,87 @@ function getDrawdownBg(dd: number): string {
   return 'bg-yellow-500/10 border-yellow-500/30'
 }
 
-export default function DrawdownCycleTimeline({
-  cycles,
-  symbol,
-  symbolName,
-  interval,
-}: DrawdownCycleTimelineProps) {
+export default function DrawdownCycleTimeline({ cycles, symbol, symbolName, interval }: DrawdownCycleTimelineProps) {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const [activeTab, setActiveTab] = useState<'data' | 'news'>('news')
   const [isExpanded, setIsExpanded] = useState(false)
   const [apiKey, setApiKey] = useState<string | null>(null)
   const [modelList, setModelList] = useState<ModelListState>({ status: 'idle' })
   const [selectedModel, setSelectedModel] = useState<string | null>(null)
+  const [isConnectOpen, setIsConnectOpen] = useState(false)
+  // 키가 없을 때 "원인 찾기"를 누른 구간. 연결이 끝나면 바로 분석한다.
+  const [queuedCycleKey, setQueuedCycleKey] = useState<string | null>(null)
   const [marketContexts, setMarketContexts] = useState<MarketContextState>({ status: 'loading' })
   // 결과는 종목·모델·구간별로 보관해 같은 구간을 다시 검색하지 않는다 (검색 횟수가 사용자 사용량이 된다).
   const [aiResults, setAiResults] = useState<Record<string, AiCycleAnalysisResult>>({})
   const [pendingAiKeys, setPendingAiKeys] = useState<string[]>([])
-  const requestedAiKeysRef = useRef(new Set<string>())
   const [showPromptMap, setShowPromptMap] = useState<Record<string, boolean>>({})
+  const connectPanelRef = useRef<HTMLDivElement>(null)
+
+  const geminiModel = apiKey !== null && modelList.status === 'ready' ? selectedModel : null
+  const safeCycles = cycles ?? []
+  const allCycleKeys = safeCycles.map(cycleKey).join(',')
+
+  function aiResultKey(model: string, cycle: Pick<DrawdownCycle, 'peakDate' | 'troughDate'>): string {
+    return `${symbol}|${model}|${cycleKey(cycle)}`
+  }
 
   function togglePrompt(key: string) {
     setShowPromptMap((prev) => ({ ...prev, [key]: !prev[key] }))
   }
 
+  async function analyzeCycle(cycle: DrawdownCycle, key: string, model: string) {
+    const resultKey = aiResultKey(model, cycle)
+    setPendingAiKeys((prev) => [...prev, resultKey])
+    setAiResults((prev) => {
+      const next = { ...prev }
+      delete next[resultKey]
+      return next
+    })
+    try {
+      const result = await getAiCycleAnalysisAction({
+        symbol,
+        symbolName,
+        peakDate: cycle.peakDate,
+        troughDate: cycle.troughDate,
+        drawdown: cycle.drawdown,
+        isCurrent: cycle.isCurrent,
+        marketContext: marketContexts.status === 'ready' ? (marketContexts.contexts[cycleKey(cycle)] ?? null) : null,
+        gemini: { apiKey: key, model },
+      })
+      setAiResults((prev) => ({ ...prev, [resultKey]: result }))
+    } catch (error) {
+      console.error('[DrawdownCycleTimeline] Gemini 요약 요청 실패:', error)
+    } finally {
+      setPendingAiKeys((prev) => prev.filter((k) => k !== resultKey))
+    }
+  }
+
+  function openConnectPanel() {
+    setIsConnectOpen(true)
+    requestAnimationFrame(() => connectPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
+  }
+
+  function handleFindCause(cycle: DrawdownCycle) {
+    if (apiKey !== null && geminiModel !== null) {
+      void analyzeCycle(cycle, apiKey, geminiModel)
+      return
+    }
+    setQueuedCycleKey(cycleKey(cycle))
+    openConnectPanel()
+  }
+
   function handleConnected(nextKey: string, nextModelList: GeminiModelList) {
     storeGeminiApiKey(nextKey)
     setApiKey(nextKey)
-    setSelectedModel(resolveSelectedModel(nextModelList))
+    const model = resolveSelectedModel(nextModelList)
+    setSelectedModel(model)
     setModelList({ status: 'ready', models: nextModelList.models })
+    setIsConnectOpen(false)
+
+    const queuedCycle = safeCycles.find((c) => cycleKey(c) === queuedCycleKey)
+    setQueuedCycleKey(null)
+    if (queuedCycle && model) void analyzeCycle(queuedCycle, nextKey, model)
   }
 
   function handleDisconnect() {
@@ -140,16 +178,6 @@ export default function DrawdownCycleTimeline({
   function handleModelChange(model: string) {
     storeGeminiModel(model)
     setSelectedModel(model)
-  }
-
-  const geminiModel = apiKey !== null && modelList.status === 'ready' ? selectedModel : null
-  const safeCycles = cycles ?? []
-  const visibleCycles = isExpanded ? safeCycles : safeCycles.slice(-Math.min(3, safeCycles.length))
-  const allCycleKeys = safeCycles.map(cycleKey).join(',')
-  const visibleCycleKeys = visibleCycles.map(cycleKey).join(',')
-
-  function aiResultKey(model: string, cycle: DrawdownCycle): string {
-    return `${symbol}|${model}|${cycleKey(cycle)}`
   }
 
   // 🚨 React 규칙: 모든 훅은 early return 전에 최상단에 위치해야 합니다.
@@ -201,73 +229,13 @@ export default function DrawdownCycleTimeline({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [symbol, allCycleKeys])
 
-  // 화면에 보이는 구간만 Gemini로 요약한다.
-  useEffect(() => {
-    if (apiKey === null || geminiModel === null || marketContexts.status === 'loading') return
-    const contexts = marketContexts.status === 'ready' ? marketContexts.contexts : {}
-    const requestedKeys = requestedAiKeysRef.current
-    const targets = visibleCycles.filter((c) => !requestedKeys.has(aiResultKey(geminiModel, c)))
-    if (targets.length === 0) return
-
-    const targetKeys = targets.map((c) => aiResultKey(geminiModel, c))
-    targetKeys.forEach((key) => requestedKeys.add(key))
-    setPendingAiKeys((prev) => [...prev, ...targetKeys])
-    const finishedKeys = new Set<string>()
-    let isActive = true
-
-    async function summarize() {
-      for (const [index, cycle] of targets.entries()) {
-        if (!isActive || apiKey === null || geminiModel === null) return
-        const key = targetKeys[index]
-        try {
-          const result = await getAiCycleAnalysisAction({
-            symbol,
-            symbolName,
-            peakDate: cycle.peakDate,
-            troughDate: cycle.troughDate,
-            drawdown: cycle.drawdown,
-            isCurrent: cycle.isCurrent,
-            marketContext: contexts[cycleKey(cycle)] ?? null,
-            gemini: { apiKey, model: geminiModel },
-          })
-          if (!isActive) return
-          // 키·모델·한도 문제는 다른 구간에서도 똑같이 실패하므로, 남은 구간은 요청하지 않고 같은 결과를 보여 준다.
-          if (result.kind === 'ai-error' && BLOCKING_ERROR_KINDS.has(result.errorKind)) {
-            const remainingKeys = targetKeys.slice(index)
-            setAiResults((prev) => ({ ...prev, ...Object.fromEntries(remainingKeys.map((k) => [k, result])) }))
-            remainingKeys.forEach((k) => finishedKeys.add(k))
-            setPendingAiKeys((prev) => prev.filter((k) => !remainingKeys.includes(k)))
-            return
-          }
-          setAiResults((prev) => ({ ...prev, [key]: result }))
-        } catch (error) {
-          console.error('[DrawdownCycleTimeline] Gemini 요약 요청 실패:', error)
-          if (!isActive) return
-          requestedKeys.delete(key)
-        }
-        finishedKeys.add(key)
-        setPendingAiKeys((prev) => prev.filter((k) => k !== key))
-      }
-    }
-
-    summarize()
-    return () => {
-      isActive = false
-      // 끝나지 않은 요청은 다음에 다시 시도할 수 있게 표시를 지운다.
-      const unfinished = targetKeys.filter((key) => !finishedKeys.has(key))
-      unfinished.forEach((key) => requestedKeys.delete(key))
-      setPendingAiKeys((prev) => prev.filter((k) => !unfinished.includes(k)))
-    }
-    // 보이는 구간·키·모델·비교 수치가 바뀔 때만 다시 확인한다.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [symbol, symbolName, visibleCycleKeys, apiKey, geminiModel, marketContexts])
-
   // 주요 하락 사이클이 2개 미만이면 안전하게 return null
   if (!cycles || cycles.length < 2) return null
 
+  const visibleCycles = isExpanded ? cycles : cycles.slice(-Math.min(VISIBLE_CYCLE_COUNT, cycles.length))
+  const firstVisibleNumber = isExpanded ? 1 : cycles.length - visibleCycles.length + 1
   const currentCycle = cycles.find((c) => c.isCurrent)
   const pastCycles = cycles.filter((c) => !c.isCurrent)
-
   const recommendedStartDate = currentCycle
     ? currentCycle.peakDate
     : pastCycles.length > 0
@@ -283,180 +251,126 @@ export default function DrawdownCycleTimeline({
   }
 
   return (
-    <Card className="border-amber-500/30 bg-amber-500/5 dark:border-amber-500/20 dark:bg-amber-950/20 shadow-md">
-      <CardHeader className="pb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <CardTitle className="flex items-center gap-2 text-base font-bold">
-          <AlertTriangle className="h-5 w-5 text-amber-500 shrink-0" />
-          <span>
-            이 종목은 <span className="text-amber-500">{cycles.length}번</span>의 대규모 하락(-40% 이상)을 경험했습니다
-          </span>
-        </CardTitle>
-
-        {/* 탭 토글버튼 */}
-        <div className="flex items-center rounded-lg bg-background/80 p-1 border shadow-sm self-start sm:self-auto">
-          <button
-            type="button"
-            onClick={() => setActiveTab('news')}
-            className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-bold transition-all ${
-              activeTab === 'news'
-                ? 'bg-amber-500 text-white shadow'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <Search className="h-3.5 w-3.5" />
-            하락 배경 분석
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('data')}
-            className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-bold transition-all ${
-              activeTab === 'data'
-                ? 'bg-amber-500 text-white shadow'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <BarChart2 className="h-3.5 w-3.5" />
-            📊 데이터 기준 분석
-          </button>
+    <Card className="border-amber-500/30 bg-amber-500/5 shadow-md dark:border-amber-500/20 dark:bg-amber-950/20">
+      <CardHeader className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex flex-col gap-1">
+          <CardTitle className="flex items-center gap-2 text-base font-bold">
+            <AlertTriangle className="h-5 w-5 shrink-0 text-amber-500" />
+            <span>
+              이 종목은 <span className="text-amber-500">{cycles.length}번</span>의 대규모 하락(-40% 이상)을 경험했습니다
+            </span>
+          </CardTitle>
+          <p className="pl-7 text-xs text-muted-foreground">직전 고점 대비 -40% 이하로 떨어졌던 구간을 가격 데이터에서 자동으로 찾았습니다.</p>
         </div>
+
+        {apiKey === null ? (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => (isConnectOpen ? setIsConnectOpen(false) : openConnectPanel())}
+            className="h-8 shrink-0 self-start border-purple-500/40 text-xs font-bold text-purple-700 hover:bg-purple-500/10 dark:text-purple-300"
+          >
+            <Sparkles className="mr-1 h-3.5 w-3.5" />
+            AI 원인 분석 켜기
+          </Button>
+        ) : (
+          <div className="flex shrink-0 flex-col items-start gap-1.5 self-start sm:items-end">
+            {modelList.status === 'ready' && (
+              <GeminiModelSelector models={modelList.models} selectedModel={selectedModel} onModelChange={handleModelChange} />
+            )}
+            {modelList.status === 'loading' && (
+              <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" /> Gemini 모델 목록을 불러오는 중…
+              </span>
+            )}
+            <GeminiApiKeyInput
+              apiKey={apiKey}
+              modelCount={modelList.status === 'ready' ? modelList.models.length : null}
+              onConnected={handleConnected}
+              onDisconnect={handleDisconnect}
+            />
+          </div>
+        )}
       </CardHeader>
 
       <CardContent className="flex flex-col gap-4">
-        {/* 모드 1: 📊 순수 데이터 기반 모드 */}
-        {activeTab === 'data' && (
-          <div className="flex flex-col gap-3 animate-in fade-in duration-300">
-            <div className="flex items-start gap-2 rounded-lg bg-background/60 p-3 text-xs text-muted-foreground border">
-              <Info className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
-              <div>
-                <strong className="text-foreground">데이터 산출 근거:</strong> 전체 역사 중 직전 고점(ATH) 대비 낙폭이 <code className="bg-muted px-1 py-0.5 rounded font-mono text-amber-600">-40%</code> 이하로 폭락했던 대세 하락 구간만 수치적으로 자동 추출한 결과입니다.
-              </div>
-            </div>
+        {modelList.status === 'error' && (
+          <p className="rounded-lg border border-red-500/30 bg-red-500/5 p-2 text-xs font-semibold break-all text-red-700 dark:text-red-400">
+            {modelList.message}
+          </p>
+        )}
 
-            <div className="flex flex-col gap-2">
-              {(isExpanded ? cycles : cycles.slice(-Math.min(3, cycles.length))).map((cycle, idx) => (
-                <div
-                  key={`${cycle.peakDate}-${idx}`}
-                  className={`flex items-center gap-3 rounded-lg border px-4 py-3 ${getDrawdownBg(cycle.drawdown)} ${cycle.isCurrent ? 'ring-2 ring-amber-500/40' : ''}`}
-                >
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-black/10 text-xs font-bold dark:bg-white/10">
-                    {isExpanded ? idx + 1 : cycles.length - Math.min(3, cycles.length) + idx + 1}
-                  </div>
-                  <div className="flex flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                    <span className="font-semibold">{formatDateShort(cycle.peakDate)}</span>
-                    <ArrowRight className="h-3 w-3 text-muted-foreground" />
-                    <span className="font-semibold">{cycle.isCurrent ? '현재' : formatDateShort(cycle.troughDate)}</span>
-                    <span className="text-muted-foreground">|</span>
-                    <span className="text-muted-foreground text-xs">{formatPrice(cycle.peakPrice)} → {formatPrice(cycle.troughPrice)}</span>
-                    <span className="text-muted-foreground">|</span>
-                    <span className={getDrawdownColor(cycle.drawdown)}>{(cycle.drawdown * 100).toFixed(1)}%</span>
+        {/* Gemini 연결 안내: 사용자 본인 키 (운영자 키를 쓰지 않는다) */}
+        {apiKey === null && isConnectOpen && (
+          <div
+            ref={connectPanelRef}
+            className="flex flex-col gap-3 rounded-xl border border-purple-500/30 bg-purple-500/5 p-4 dark:bg-purple-950/20"
+          >
+            <div className="flex flex-col gap-1">
+              <span className="text-sm font-bold text-purple-800 dark:text-purple-200">Gemini 연결하기</span>
+              <span className="text-xs leading-relaxed text-muted-foreground">
+                본인의 Gemini API 키를 연결하면 구간마다 &quot;Gemini로 원인 찾기&quot;로 당시 사건을 Google 검색해 정리해
+                드립니다. 키는 이 브라우저에만 저장되고, 사용량은 키를 만든 본인 계정에 집계됩니다.
+              </span>
+            </div>
+            <GeminiApiKeyInput
+              apiKey={null}
+              modelCount={null}
+              onConnected={handleConnected}
+              onDisconnect={handleDisconnect}
+              autoFocus
+            />
+          </div>
+        )}
+
+        <div className="flex flex-col gap-3">
+          {visibleCycles.map((cycle, idx) => {
+            const key = cycleKey(cycle)
+            const resultKey = geminiModel ? aiResultKey(geminiModel, cycle) : null
+            const context = marketContexts.status === 'ready' ? marketContexts.contexts[key] : undefined
+
+            return (
+              <div
+                key={key}
+                className={`flex flex-col gap-3 rounded-xl border p-4 ${getDrawdownBg(cycle.drawdown)} ${cycle.isCurrent ? 'ring-2 ring-amber-500/40' : ''}`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b pb-2">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-amber-500 text-xs font-bold text-white">
+                      {firstVisibleNumber + idx}
+                    </span>
+                    <span className="font-bold">
+                      {formatDateShort(cycle.peakDate)} → {cycle.isCurrent ? '현재' : formatDateShort(cycle.troughDate)}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {formatPrice(cycle.peakPrice)} → {formatPrice(cycle.troughPrice)}
+                    </span>
                     {cycle.isCurrent && (
-                      <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-xs font-bold text-amber-500">← 현재 진행 중</span>
+                      <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-xs font-bold text-amber-600">진행 중</span>
                     )}
                   </div>
+                  <span className={`text-sm ${getDrawdownColor(cycle.drawdown)}`}>{(cycle.drawdown * 100).toFixed(1)}%</span>
                 </div>
-              ))}
-            </div>
-          </div>
-        )}
 
-        {/* 모드 2: 같은 기간 시장 비교 + (사용자 키가 있으면) Gemini 검색 요약 */}
-        {activeTab === 'news' && (
-          <div className="flex flex-col gap-3 animate-in fade-in duration-300">
-            <div className="flex flex-col gap-3">
-              {visibleCycles.map((cycle, idx) => {
-                const key = cycleKey(cycle)
-                const resultKey = geminiModel ? aiResultKey(geminiModel, cycle) : null
-                const aiResult = resultKey ? aiResults[resultKey] : undefined
-                const context = marketContexts.status === 'ready' ? marketContexts.contexts[key] : undefined
+                <CycleMarketContextView context={context} isLoading={marketContexts.status === 'loading'} />
 
-                return (
-                  <div
-                    key={`news-${cycle.peakDate}-${idx}`}
-                    className={`relative flex flex-col gap-3 overflow-hidden rounded-xl border p-4 transition-all ${getDrawdownBg(cycle.drawdown)}`}
-                  >
-                    <div className="flex items-center justify-between border-b pb-2">
-                      <div className="flex items-center gap-2">
-                        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-amber-500 text-xs font-bold text-white">
-                          {isExpanded ? idx + 1 : cycles.length - Math.min(3, cycles.length) + idx + 1}
-                        </span>
-                        <span className="text-sm font-bold">
-                          {formatDateShort(cycle.peakDate)} ~ {cycle.isCurrent ? '현재 진행 중' : formatDateShort(cycle.troughDate)}
-                        </span>
-                      </div>
-                      <span className={`text-sm ${getDrawdownColor(cycle.drawdown)}`}>
-                        {(cycle.drawdown * 100).toFixed(1)}% 하락
-                      </span>
-                    </div>
-
-                    <CycleMarketContextView context={context} isLoading={marketContexts.status === 'loading'} />
-
-                    {geminiModel && (
-                      <CycleAnalysisResultView
-                        result={aiResult}
-                        isLoading={resultKey !== null && (pendingAiKeys.includes(resultKey) || marketContexts.status === 'loading')}
-                        isPromptOpen={!!showPromptMap[key]}
-                        onTogglePrompt={() => togglePrompt(key)}
-                      />
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-
-            {/* Gemini 요약 설정: 사용자 본인 API 키 + 모델 선택 */}
-            <div className="mt-2 flex flex-col gap-3 rounded-xl border border-purple-500/30 bg-purple-500/5 p-4 text-xs dark:bg-purple-950/20">
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-center gap-1.5 text-sm font-bold text-purple-700 dark:text-purple-300 sm:text-base">
-                  <Sparkles className="h-5 w-5 shrink-0 text-purple-500" />
-                  <span>Gemini 요약 설정</span>
-                </div>
-                {modelList.status === 'ready' && (
-                  <GeminiModelSelector
-                    models={modelList.models}
-                    selectedModel={selectedModel}
-                    onModelChange={handleModelChange}
-                  />
-                )}
-                {modelList.status === 'loading' && (
-                  <span className="flex items-center gap-1 text-muted-foreground">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> 모델 목록을 불러오는 중…
-                  </span>
-                )}
-              </div>
-
-              <p className="leading-relaxed text-muted-foreground">
-                위 수치는 같은 기간의 지수·환율 종가로 계산한 값입니다. 본인의 Gemini API 키를 연결하면 Gemini가 Google
-                검색으로 구간마다 당시 사건을 찾아 종목 요인과 시장 상황으로 나눠 요약합니다. 화면에 보이는 구간만
-                요약하며, 검색 횟수만큼 키 계정의 사용량이 늘어납니다.
-              </p>
-
-              {modelList.status === 'error' && (
-                <p className="rounded-lg border border-red-500/30 bg-red-500/5 p-2 font-semibold break-all text-red-700 dark:text-red-400">
-                  {modelList.message}
-                </p>
-              )}
-
-              <div className="flex flex-col gap-2 border-t border-purple-500/10 pt-3">
-                <GeminiApiKeyInput
-                  apiKey={apiKey}
-                  modelCount={modelList.status === 'ready' ? modelList.models.length : null}
-                  onConnected={handleConnected}
-                  onDisconnect={handleDisconnect}
+                <CycleAnalysisResultView
+                  result={resultKey ? aiResults[resultKey] : undefined}
+                  isLoading={resultKey !== null && pendingAiKeys.includes(resultKey)}
+                  hasGeminiKey={apiKey !== null}
+                  onFindCause={() => handleFindCause(cycle)}
+                  isPromptOpen={!!showPromptMap[key]}
+                  onTogglePrompt={() => togglePrompt(key)}
                 />
-                <span className="text-[11px] leading-relaxed text-muted-foreground">
-                  키는 이 브라우저에만 저장되고, 요약을 요청할 때만 서버를 거쳐 Gemini로 전달됩니다. 사용량과 요금은
-                  키를 만든 본인의 Google 계정에 집계됩니다.
-                </span>
               </div>
-            </div>
-          </div>
-        )}
+            )
+          })}
+        </div>
 
-        {/* 더보기 / 접기 버튼 */}
-        {cycles.length > 3 && (
+        {cycles.length > VISIBLE_CYCLE_COUNT && (
           <button
             type="button"
-            className="flex items-center justify-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors py-1"
+            className="flex items-center justify-center gap-1 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
             onClick={() => setIsExpanded((prev) => !prev)}
           >
             {isExpanded ? (
@@ -465,7 +379,7 @@ export default function DrawdownCycleTimeline({
               </>
             ) : (
               <>
-                {cycles.length - 3}개 더 보기 <ChevronDown className="h-3 w-3" />
+                {cycles.length - VISIBLE_CYCLE_COUNT}개 더 보기 <ChevronDown className="h-3 w-3" />
               </>
             )}
           </button>
@@ -476,18 +390,17 @@ export default function DrawdownCycleTimeline({
           <div className="flex flex-col gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4 dark:bg-emerald-950/20">
             <div className="flex items-center gap-2 text-sm">
               <TrendingDown className="h-4 w-4 text-emerald-500" />
-              <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                💡 최근 사이클 기준 재분석 추천
-              </span>
+              <span className="font-semibold text-emerald-700 dark:text-emerald-400">💡 최근 사이클 기준 재분석 추천</span>
             </div>
-            <p className="text-xs text-muted-foreground leading-relaxed">
-              과거 20년 전의 극단적 하락 이벤트(워크아웃 등)가 현재 분석을 왜곡할 수 있습니다.
-              최근 사이클({formatDateShort(recommendedStartDate)}~) 기준으로 재분석하면 현재 상황에 훨씬 더 적합한 실질 리스크 판단이 가능합니다.
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              과거 20년 전의 극단적 하락 이벤트(워크아웃 등)가 현재 분석을 왜곡할 수 있습니다. 최근 사이클(
+              {formatDateShort(recommendedStartDate)}~) 기준으로 재분석하면 현재 상황에 훨씬 더 적합한 실질 리스크 판단이
+              가능합니다.
             </p>
             <Button
               variant="outline"
               size="sm"
-              className="w-fit border-emerald-500/30 text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-400 font-bold"
+              className="w-fit border-emerald-500/30 font-bold text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-400"
               onClick={() => handleReanalyze(recommendedStartDate)}
             >
               {formatDateShort(recommendedStartDate)}부터 재분석
@@ -499,5 +412,3 @@ export default function DrawdownCycleTimeline({
     </Card>
   )
 }
-
-

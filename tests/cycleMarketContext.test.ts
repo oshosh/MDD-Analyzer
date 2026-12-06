@@ -4,8 +4,10 @@ import {
   buildCycleMarketContext,
   closeOnOrBefore,
   dailyChanges,
+  describeMarketComparison,
   periodChange,
   type ClosePoint,
+  type CycleMarketContext,
 } from '@features/ai-cycle-analysis/lib/marketContext'
 
 const { getPricesMock, getFxMock } = vi.hoisted(() => ({
@@ -95,6 +97,75 @@ describe('buildCycleMarketContext', () => {
     expect(benchmarksFor('KR_STOCK', '035720.KQ').map((b) => b.label)).toEqual(['코스닥'])
     expect(benchmarksFor('KR_STOCK', '005930').map((b) => b.label)).toEqual(['코스피'])
     expect(benchmarksFor('GOLD', 'GC=F')).toEqual([])
+  })
+})
+
+describe('describeMarketComparison', () => {
+  function usContext(overrides: Partial<CycleMarketContext> = {}): CycleMarketContext {
+    return {
+      assetChange: -0.638,
+      assetCurrency: 'USD',
+      fxChange: 0.076,
+      benchmarks: [
+        { id: 'sp500', label: 'S&P 500', change: -0.195 },
+        { id: 'nasdaq100', label: '나스닥 100', change: -0.356 },
+      ],
+      primaryBenchmarkLabel: 'S&P 500',
+      sharpDropDays: [],
+      ...overrides,
+    }
+  }
+
+  it('compares a US asset with the primary index and explains the FX effect', () => {
+    expect(describeMarketComparison(usContext())).toEqual({
+      benchmark:
+        '같은 기간 S&P 500 -19.5% · 나스닥 100 -35.6%, 이 종목(달러 기준) -63.8%로 S&P 500보다 44.3%p 더 떨어졌습니다.',
+      fx: '원/달러 환율이 +7.6% 올라 원화 기준 손실은 달러 기준보다 작았습니다.',
+    })
+  })
+
+  it('says the asset fell less than the index and the won strengthened', () => {
+    const sentences = describeMarketComparison(usContext({ assetChange: -0.1, fxChange: -0.03 }))
+    expect(sentences.benchmark).toBe(
+      '같은 기간 S&P 500 -19.5% · 나스닥 100 -35.6%, 이 종목(달러 기준) -10.0%로 S&P 500보다 9.5%p 덜 떨어졌습니다.',
+    )
+    expect(sentences.fx).toBe('원/달러 환율이 -3.0% 내려 원화 기준 손실이 달러 기준보다 커졌습니다.')
+  })
+
+  it('treats a gap under 0.5%p as moving with the index and skips tiny FX moves', () => {
+    const sentences = describeMarketComparison(usContext({ assetChange: -0.198, fxChange: 0.004 }))
+    expect(sentences.benchmark?.endsWith('-19.8%로 S&P 500만큼 움직였습니다.')).toBe(true)
+    expect(sentences.fx).toBeNull()
+  })
+
+  it('falls back to the next index with data and labels a KRW asset without currency', () => {
+    const sentences = describeMarketComparison({
+      assetChange: -0.5,
+      assetCurrency: 'KRW',
+      fxChange: null,
+      benchmarks: [{ id: 'kospi', label: '코스피', change: -0.3 }],
+      primaryBenchmarkLabel: '코스피',
+      sharpDropDays: [],
+    })
+    expect(sentences).toEqual({
+      benchmark: '같은 기간 코스피 -30.0%, 이 종목 -50.0%로 코스피보다 20.0%p 더 떨어졌습니다.',
+      fx: null,
+    })
+
+    const missingFirst = describeMarketComparison(
+      usContext({
+        benchmarks: [
+          { id: 'sp500', label: 'S&P 500', change: null },
+          { id: 'nasdaq100', label: '나스닥 100', change: -0.356 },
+        ],
+      }),
+    )
+    expect(missingFirst.benchmark?.startsWith('같은 기간 나스닥 100 -35.6%, ')).toBe(true)
+  })
+
+  it('returns no benchmark sentence without index or asset data', () => {
+    expect(describeMarketComparison(usContext({ benchmarks: [] })).benchmark).toBeNull()
+    expect(describeMarketComparison(usContext({ assetChange: null })).benchmark).toBeNull()
   })
 })
 
