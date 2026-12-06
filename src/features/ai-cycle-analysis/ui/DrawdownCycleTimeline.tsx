@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
   AlertTriangle,
@@ -8,7 +8,7 @@ import {
   ChevronDown,
   ChevronUp,
   TrendingDown,
-  Newspaper,
+  Search,
   BarChart2,
   Info,
   Sparkles,
@@ -17,9 +17,15 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from '@shared/ui/card'
 import { Button } from '@shared/ui/button'
 import type { DrawdownCycle } from '@entities/mdd'
-import { getAiCycleAnalysisAction, listGeminiModelsAction, type GeminiModelList } from '../actions/actions'
+import {
+  getAiCycleAnalysisAction,
+  getCycleMarketContextsAction,
+  listGeminiModelsAction,
+  type GeminiModelList,
+} from '../actions/actions'
 import type { AiCycleAnalysisResult } from '../lib/aiCycleService'
 import type { GeminiModelOption } from '../lib/geminiClient'
+import type { CycleMarketContext } from '../lib/marketContext'
 import {
   readStoredGeminiApiKey,
   readStoredGeminiModel,
@@ -29,12 +35,24 @@ import {
 import { GeminiApiKeyInput } from './GeminiApiKeyInput'
 import { GeminiModelSelector } from './GeminiModelSelector'
 import { CycleAnalysisResultView } from './CycleAnalysisResultView'
+import { CycleMarketContextView } from './CycleMarketContextView'
 
 /** 전에 고른 모델이 목록에 있으면 그것을, 없으면 기본 모델을 쓴다. */
 function resolveSelectedModel(modelList: GeminiModelList): string | null {
   const storedModel = readStoredGeminiModel()
   return modelList.models.some((m) => m.id === storedModel) ? storedModel : modelList.defaultModelId
 }
+
+const BLOCKING_ERROR_KINDS = new Set<string>(['invalid-key', 'permission', 'quota', 'model-not-found'])
+
+function cycleKey(cycle: Pick<DrawdownCycle, 'peakDate' | 'troughDate'>): string {
+  return `${cycle.peakDate}-${cycle.troughDate}`
+}
+
+type MarketContextState =
+  | { status: 'loading' }
+  | { status: 'ready'; contexts: Record<string, CycleMarketContext> }
+  | { status: 'error' }
 
 type ModelListState =
   | { status: 'idle' }
@@ -91,12 +109,14 @@ export default function DrawdownCycleTimeline({
   const searchParams = useSearchParams()
   const [activeTab, setActiveTab] = useState<'data' | 'news'>('news')
   const [isExpanded, setIsExpanded] = useState(false)
-  const [isKeyRead, setIsKeyRead] = useState(false)
   const [apiKey, setApiKey] = useState<string | null>(null)
   const [modelList, setModelList] = useState<ModelListState>({ status: 'idle' })
   const [selectedModel, setSelectedModel] = useState<string | null>(null)
-  const [analysisMap, setAnalysisMap] = useState<Record<string, AiCycleAnalysisResult>>({})
-  const [isLoadingAnalysis, setIsLoadingAnalysis] = useState(false)
+  const [marketContexts, setMarketContexts] = useState<MarketContextState>({ status: 'loading' })
+  // 결과는 종목·모델·구간별로 보관해 같은 구간을 다시 검색하지 않는다 (검색 횟수가 사용자 사용량이 된다).
+  const [aiResults, setAiResults] = useState<Record<string, AiCycleAnalysisResult>>({})
+  const [pendingAiKeys, setPendingAiKeys] = useState<string[]>([])
+  const requestedAiKeysRef = useRef(new Set<string>())
   const [showPromptMap, setShowPromptMap] = useState<Record<string, boolean>>({})
 
   function togglePrompt(key: string) {
@@ -122,17 +142,21 @@ export default function DrawdownCycleTimeline({
     setSelectedModel(model)
   }
 
-  // 키가 있으면 모델 목록이 준비될 때까지 분석을 미룬다. 목록을 못 받으면 뉴스만 보여 준다.
   const geminiModel = apiKey !== null && modelList.status === 'ready' ? selectedModel : null
-  const isWaitingForModels =
-    !isKeyRead || (apiKey !== null && (modelList.status === 'idle' || modelList.status === 'loading'))
+  const safeCycles = cycles ?? []
+  const visibleCycles = isExpanded ? safeCycles : safeCycles.slice(-Math.min(3, safeCycles.length))
+  const allCycleKeys = safeCycles.map(cycleKey).join(',')
+  const visibleCycleKeys = visibleCycles.map(cycleKey).join(',')
+
+  function aiResultKey(model: string, cycle: DrawdownCycle): string {
+    return `${symbol}|${model}|${cycleKey(cycle)}`
+  }
 
   // 🚨 React 규칙: 모든 훅은 early return 전에 최상단에 위치해야 합니다.
   // 저장된 키가 있으면 모델 목록부터 받아 온다. 새로 연결한 키는 입력란에서 이미 확인했으므로 여기서 다시 부르지 않는다.
   useEffect(() => {
     const storedKey = readStoredGeminiApiKey()
     setApiKey(storedKey)
-    setIsKeyRead(true)
     if (storedKey === null) return
     let isActive = true
     setModelList({ status: 'loading' })
@@ -154,16 +178,47 @@ export default function DrawdownCycleTimeline({
     }
   }, [])
 
+  // 같은 기간 지수·환율 비교 (AI 없음, 키가 없어도 표시)
   useEffect(() => {
-    if (!cycles || cycles.length < 2 || isWaitingForModels) return
+    if (safeCycles.length < 2) return
     let isActive = true
-    const gemini = apiKey !== null && geminiModel !== null ? { apiKey, model: geminiModel } : null
+    setMarketContexts({ status: 'loading' })
+    getCycleMarketContextsAction({
+      symbol,
+      periods: safeCycles.map((c) => ({ peakDate: c.peakDate, troughDate: c.troughDate })),
+    })
+      .then((contexts) => {
+        if (isActive) setMarketContexts({ status: 'ready', contexts })
+      })
+      .catch((error: unknown) => {
+        console.error('[DrawdownCycleTimeline] 시장 비교 수치 요청 실패:', error)
+        if (isActive) setMarketContexts({ status: 'error' })
+      })
+    return () => {
+      isActive = false
+    }
+    // 구간 목록이 실제로 바뀔 때만 다시 계산한다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [symbol, allCycleKeys])
 
-    async function loadAnalysis() {
-      setIsLoadingAnalysis(true)
-      setAnalysisMap({})
-      for (const cycle of cycles) {
-        const key = `${cycle.peakDate}-${cycle.troughDate}`
+  // 화면에 보이는 구간만 Gemini로 요약한다.
+  useEffect(() => {
+    if (apiKey === null || geminiModel === null || marketContexts.status === 'loading') return
+    const contexts = marketContexts.status === 'ready' ? marketContexts.contexts : {}
+    const requestedKeys = requestedAiKeysRef.current
+    const targets = visibleCycles.filter((c) => !requestedKeys.has(aiResultKey(geminiModel, c)))
+    if (targets.length === 0) return
+
+    const targetKeys = targets.map((c) => aiResultKey(geminiModel, c))
+    targetKeys.forEach((key) => requestedKeys.add(key))
+    setPendingAiKeys((prev) => [...prev, ...targetKeys])
+    const finishedKeys = new Set<string>()
+    let isActive = true
+
+    async function summarize() {
+      for (const [index, cycle] of targets.entries()) {
+        if (!isActive || apiKey === null || geminiModel === null) return
+        const key = targetKeys[index]
         try {
           const result = await getAiCycleAnalysisAction({
             symbol,
@@ -172,22 +227,40 @@ export default function DrawdownCycleTimeline({
             troughDate: cycle.troughDate,
             drawdown: cycle.drawdown,
             isCurrent: cycle.isCurrent,
-            gemini,
+            marketContext: contexts[cycleKey(cycle)] ?? null,
+            gemini: { apiKey, model: geminiModel },
           })
           if (!isActive) return
-          setAnalysisMap((prev) => ({ ...prev, [key]: result }))
+          // 키·모델·한도 문제는 다른 구간에서도 똑같이 실패하므로, 남은 구간은 요청하지 않고 같은 결과를 보여 준다.
+          if (result.kind === 'ai-error' && BLOCKING_ERROR_KINDS.has(result.errorKind)) {
+            const remainingKeys = targetKeys.slice(index)
+            setAiResults((prev) => ({ ...prev, ...Object.fromEntries(remainingKeys.map((k) => [k, result])) }))
+            remainingKeys.forEach((k) => finishedKeys.add(k))
+            setPendingAiKeys((prev) => prev.filter((k) => !remainingKeys.includes(k)))
+            return
+          }
+          setAiResults((prev) => ({ ...prev, [key]: result }))
         } catch (error) {
-          console.error('[DrawdownCycleTimeline] 구간 분석 요청 실패:', error)
+          console.error('[DrawdownCycleTimeline] Gemini 요약 요청 실패:', error)
+          if (!isActive) return
+          requestedKeys.delete(key)
         }
+        finishedKeys.add(key)
+        setPendingAiKeys((prev) => prev.filter((k) => k !== key))
       }
-      if (isActive) setIsLoadingAnalysis(false)
     }
 
-    loadAnalysis()
+    summarize()
     return () => {
       isActive = false
+      // 끝나지 않은 요청은 다음에 다시 시도할 수 있게 표시를 지운다.
+      const unfinished = targetKeys.filter((key) => !finishedKeys.has(key))
+      unfinished.forEach((key) => requestedKeys.delete(key))
+      setPendingAiKeys((prev) => prev.filter((k) => !unfinished.includes(k)))
     }
-  }, [symbol, symbolName, cycles, apiKey, geminiModel, isWaitingForModels])
+    // 보이는 구간·키·모델·비교 수치가 바뀔 때만 다시 확인한다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [symbol, symbolName, visibleCycleKeys, apiKey, geminiModel, marketContexts])
 
   // 주요 하락 사이클이 2개 미만이면 안전하게 return null
   if (!cycles || cycles.length < 2) return null
@@ -230,8 +303,8 @@ export default function DrawdownCycleTimeline({
                 : 'text-muted-foreground hover:text-foreground'
             }`}
           >
-            <Newspaper className="h-3.5 w-3.5" />
-            📰 관련 뉴스 & AI 요약
+            <Search className="h-3.5 w-3.5" />
+            하락 배경 분석
           </button>
           <button
             type="button"
@@ -286,29 +359,20 @@ export default function DrawdownCycleTimeline({
           </div>
         )}
 
-        {/* 모드 2: 관련 뉴스 + (사용자 키가 있으면) Gemini 요약 */}
+        {/* 모드 2: 같은 기간 시장 비교 + (사용자 키가 있으면) Gemini 검색 요약 */}
         {activeTab === 'news' && (
           <div className="flex flex-col gap-3 animate-in fade-in duration-300">
-            {isLoadingAnalysis && (
-              <div className="flex items-center gap-2 rounded-xl border border-purple-500/30 bg-purple-500/10 px-4 py-3 text-xs font-semibold text-purple-700 dark:text-purple-300">
-                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-purple-600 dark:text-purple-400" />
-                <span>
-                  {geminiModel
-                    ? `하락 구간별 관련 기사를 찾고 ${geminiModel}로 요약하는 중입니다…`
-                    : '하락 구간별 관련 기사를 찾는 중입니다…'}
-                </span>
-              </div>
-            )}
-
             <div className="flex flex-col gap-3">
-              {(isExpanded ? cycles : cycles.slice(-Math.min(3, cycles.length))).map((cycle, idx) => {
-                const key = `${cycle.peakDate}-${cycle.troughDate}`
-                const result = analysisMap[key]
+              {visibleCycles.map((cycle, idx) => {
+                const key = cycleKey(cycle)
+                const resultKey = geminiModel ? aiResultKey(geminiModel, cycle) : null
+                const aiResult = resultKey ? aiResults[resultKey] : undefined
+                const context = marketContexts.status === 'ready' ? marketContexts.contexts[key] : undefined
 
                 return (
                   <div
                     key={`news-${cycle.peakDate}-${idx}`}
-                    className={`relative flex flex-col gap-2 overflow-hidden rounded-xl border p-4 transition-all ${getDrawdownBg(cycle.drawdown)}`}
+                    className={`relative flex flex-col gap-3 overflow-hidden rounded-xl border p-4 transition-all ${getDrawdownBg(cycle.drawdown)}`}
                   >
                     <div className="flex items-center justify-between border-b pb-2">
                       <div className="flex items-center gap-2">
@@ -318,24 +382,22 @@ export default function DrawdownCycleTimeline({
                         <span className="text-sm font-bold">
                           {formatDateShort(cycle.peakDate)} ~ {cycle.isCurrent ? '현재 진행 중' : formatDateShort(cycle.troughDate)}
                         </span>
-                        {result?.kind === 'ai' && (
-                          <span className="flex items-center gap-1 rounded-full border border-purple-500/40 bg-purple-500/20 px-2.5 py-0.5 text-[11px] font-bold text-purple-700 dark:text-purple-300">
-                            <Sparkles className="h-3 w-3 text-purple-500" />
-                            Gemini 요약
-                          </span>
-                        )}
                       </div>
                       <span className={`text-sm ${getDrawdownColor(cycle.drawdown)}`}>
                         {(cycle.drawdown * 100).toFixed(1)}% 하락
                       </span>
                     </div>
 
-                    <CycleAnalysisResultView
-                      result={result}
-                      isLoading={isLoadingAnalysis || isWaitingForModels}
-                      isPromptOpen={!!showPromptMap[key]}
-                      onTogglePrompt={() => togglePrompt(key)}
-                    />
+                    <CycleMarketContextView context={context} isLoading={marketContexts.status === 'loading'} />
+
+                    {geminiModel && (
+                      <CycleAnalysisResultView
+                        result={aiResult}
+                        isLoading={resultKey !== null && (pendingAiKeys.includes(resultKey) || marketContexts.status === 'loading')}
+                        isPromptOpen={!!showPromptMap[key]}
+                        onTogglePrompt={() => togglePrompt(key)}
+                      />
+                    )}
                   </div>
                 )
               })}
@@ -363,8 +425,9 @@ export default function DrawdownCycleTimeline({
               </div>
 
               <p className="leading-relaxed text-muted-foreground">
-                -40% 이상 하락 구간마다 Google 뉴스에서 관련 기사를 검색합니다. 본인의 Gemini API 키를 넣으면 그 기사를
-                바탕으로 Gemini가 당시 사건을 요약합니다. 요약은 AI가 만든 글이므로 원문 기사로 사실을 확인하세요.
+                위 수치는 같은 기간의 지수·환율 종가로 계산한 값입니다. 본인의 Gemini API 키를 연결하면 Gemini가 Google
+                검색으로 구간마다 당시 사건을 찾아 종목 요인과 시장 상황으로 나눠 요약합니다. 화면에 보이는 구간만
+                요약하며, 검색 횟수만큼 키 계정의 사용량이 늘어납니다.
               </p>
 
               {modelList.status === 'error' && (

@@ -1,34 +1,43 @@
-import { readFileSync } from 'node:fs'
-import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   analyzeDrawdownCycle,
+  attachSources,
   buildCycleSummaryPrompt,
+  parseCycleSummary,
   type DrawdownCycleQuery,
 } from '@features/ai-cycle-analysis/lib/aiCycleService'
 import {
-  generateGeminiJson,
+  formatRetryDelay,
+  generateGroundedJson,
   listGeminiModels,
   pickDefaultModel,
+  type GroundingResult,
 } from '@features/ai-cycle-analysis/lib/geminiClient'
-import {
-  buildNewsSearchUrl,
-  parseNewsRss,
-  toPlainText,
-} from '@features/ai-cycle-analysis/lib/periodNewsFetcher'
-
-// 2026-12-06 Google 뉴스 RSS에서 받은 실제 응답의 앞 3건. "QLD"를 퀸즐랜드로 해석한 기사들이다.
-const QLD_RSS = readFileSync(path.join(__dirname, 'fixtures/ai-cycle/googleNewsRss.qld.xml'), 'utf8')
+import type { CycleMarketContext } from '@features/ai-cycle-analysis/lib/marketContext'
 
 const TEST_API_KEY = 'test-gemini-key-0000'
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta'
+const MODEL = 'gemini-9.0-flash'
 
 const QLD_CYCLE: DrawdownCycleQuery = {
   symbol: 'QLD',
-  peakDate: '2026-06-03',
-  troughDate: '2026-11-20',
-  drawdown: -0.446,
-  isCurrent: true,
+  symbolName: 'ProShares Ultra QQQ',
+  peakDate: '2021-11-19',
+  troughDate: '2022-12-28',
+  drawdown: -0.611,
+  isCurrent: false,
+}
+
+const QLD_CONTEXT: CycleMarketContext = {
+  assetChange: -0.652,
+  assetCurrency: 'USD',
+  fxChange: 0.071,
+  benchmarks: [
+    { id: 'sp500', label: 'S&P 500', change: -0.198 },
+    { id: 'nasdaq100', label: '나스닥 100', change: -0.348 },
+  ],
+  primaryBenchmarkLabel: 'S&P 500',
+  sharpDropDays: [{ date: '2022-09-13', change: -0.108, benchmarkChange: -0.043 }],
 }
 
 type Fetcher = (input: string | URL | Request, init?: RequestInit) => Promise<Response>
@@ -37,75 +46,58 @@ function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 }
 
-function geminiTextResponse(text: string): Response {
-  return jsonResponse({ candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }] })
+const SUMMARY_TEXT = JSON.stringify({
+  headline: '2022년 연준 금리 인상으로 나스닥 100이 급락했습니다.',
+  companyFactors: ['QLD는 나스닥 100 일간 수익률의 2배를 추종해 하락 폭이 커졌습니다.'],
+  marketFactors: ['2022년 연준이 기준금리를 빠르게 올리며 기술주 가치가 낮아졌습니다.', '근거 없이 쓴 문장입니다.'],
+  keyDates: [{ date: '2022-09-13', event: '미국 8월 소비자물가가 예상보다 높게 발표됐습니다.' }],
+})
+
+/**
+ * Gemini 문서(Grounding with Google Search)에 적힌 groundingMetadata 형식을 따른 응답.
+ * 실제 키 응답이 아니라 형식 확인용으로 만든 값이다.
+ */
+function groundedResponse(text: string): Response {
+  return jsonResponse({
+    candidates: [
+      {
+        content: { parts: [{ text }] },
+        finishReason: 'STOP',
+        groundingMetadata: {
+          webSearchQueries: ['QLD 2022 하락 원인'],
+          searchEntryPoint: { renderedContent: '<div class="chip">QLD 2022 하락 원인</div>' },
+          groundingChunks: [
+            { web: { uri: 'https://example.test/fed', title: 'example.test' } },
+            { web: { uri: 'https://example.test/cpi', title: 'news.test' } },
+          ],
+          groundingSupports: [
+            {
+              segment: { startIndex: 0, endIndex: 10, text: '2022년 연준이 기준금리를 빠르게 올리며' },
+              groundingChunkIndices: [0],
+            },
+            {
+              segment: { startIndex: 11, endIndex: 20, text: '미국 8월 소비자물가가 예상보다 높게 발표됐습니다.' },
+              groundingChunkIndices: [1, 5],
+            },
+          ],
+        },
+      },
+    ],
+  })
 }
 
-/** Google 뉴스는 fixture로, Gemini는 주어진 응답으로 돌려주는 fetch */
-function stubFetch(geminiResponse: () => Response) {
-  const fetcher = vi.fn<Fetcher>(async (input) => {
-    const url = String(input)
-    if (url.startsWith('https://news.google.com/')) {
-      return new Response(QLD_RSS, { status: 200, headers: { 'content-type': 'application/xml' } })
-    }
-    if (url.startsWith(GEMINI_BASE)) return geminiResponse()
-    return new Response('unexpected', { status: 500 })
-  })
+function stubFetch(handler: (url: string, init?: RequestInit) => Response) {
+  const fetcher = vi.fn<Fetcher>(async (input, init) => handler(String(input), init))
   vi.stubGlobal('fetch', fetcher)
   return fetcher
 }
 
+function requestBody(fetcher: ReturnType<typeof stubFetch>, callIndex: number): Record<string, unknown> {
+  return JSON.parse(String(fetcher.mock.calls[callIndex]?.[1]?.body))
+}
+
 afterEach(() => {
   vi.unstubAllGlobals()
-})
-
-describe('Google 뉴스 RSS 파싱', () => {
-  it('decodes escaped titles and keeps source and year from the real feed', () => {
-    const articles = parseNewsRss(QLD_RSS, 2026, 2026)
-
-    expect(articles).toHaveLength(3)
-    expect(articles[0]).toEqual({
-      title:
-        "Calls for action after man waits hours for ambulance while 'bleeding out' - ABC News & Headlines – Australian Broadcasting Corporation",
-      link: expect.stringMatching(/^https:\/\/news\.google\.com\/rss\/articles\//),
-      sourceName: 'ABC News & Headlines – Australian Broadcasting Corporation',
-      pubYear: 2026,
-    })
-    for (const article of articles) {
-      expect(article.title).not.toMatch(/&(amp|lt|gt|nbsp);|<[^>]+>/)
-    }
-  })
-
-  it('turns the double-escaped description HTML into plain text', () => {
-    const description =
-      '&lt;a href="https://news.google.com/x" target="_blank"&gt;Headline&lt;/a&gt;&amp;nbsp;&amp;nbsp;&lt;font color="#6f6f6f"&gt;ABC News &amp; Headlines&lt;/font&gt;'
-    expect(toPlainText(description)).toBe('Headline ABC News & Headlines')
-  })
-
-  it('drops articles outside one year around the drawdown period', () => {
-    // 실제 기사는 모두 2026년이므로 2020~2021 구간에서는 전부 빠져야 한다.
-    expect(parseNewsRss(QLD_RSS, 2020, 2021)).toEqual([])
-  })
-
-  it('drops blog sources by the <source> url', () => {
-    const blogItem = QLD_RSS.replace('<source url="https://www.abc.net.au">', '<source url="https://someone.tistory.com">')
-    const titles = parseNewsRss(blogItem, 2026, 2026).map((a) => a.sourceName)
-    expect(titles).not.toContain('ABC News & Headlines – Australian Broadcasting Corporation')
-    expect(titles).toHaveLength(2)
-  })
-
-  it('adds stock words to US ticker queries so abbreviations are not matched alone', () => {
-    const url = new URL(buildNewsSearchUrl('QLD', '2026-06-03', '2026-11-20'))
-    expect(url.searchParams.get('q')).toBe(
-      '"QLD" (stock OR shares OR ETF) (drop OR decline OR loss OR crisis OR slump) 2026'
-    )
-  })
-
-  it('keeps the Korean query shape and code-to-name fallback for KR codes', () => {
-    const url = new URL(buildNewsSearchUrl('005930.KS', '2021-01-11', '2022-09-30'))
-    expect(url.searchParams.get('q')).toBe('삼성전자 (하락 OR 폭락 OR 위기 OR 실적 OR 불황 OR 적자) 2021..2022')
-    expect(url.searchParams.get('hl')).toBe('ko')
-  })
 })
 
 describe('Gemini 모델 목록', () => {
@@ -117,6 +109,7 @@ describe('Gemini 모델 목록', () => {
           { name: 'models/gemini-embedding-9', displayName: 'Embedding', supportedGenerationMethods: ['embedContent'] },
           { name: 'models/gemini-9.0-flash-tts', displayName: 'TTS', supportedGenerationMethods: ['generateContent'] },
           { name: 'models/other-model', displayName: 'Other', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-robotics-er-9-preview', displayName: 'Robotics', supportedGenerationMethods: ['generateContent'] },
         ],
       })
     )
@@ -143,11 +136,10 @@ describe('Gemini 모델 목록', () => {
 
     const result = await listGeminiModels(TEST_API_KEY)
 
-    expect(result.ok).toBe(false)
-    if (!result.ok) {
-      expect(result.error.kind).toBe('invalid-key')
-      expect(result.error.message).toContain('API key not valid')
-    }
+    expect(result).toMatchObject({
+      ok: false,
+      error: { kind: 'invalid-key', detail: expect.stringContaining('400: API key not valid') },
+    })
   })
 
   it('prefers the newest stable non-lite Flash model', () => {
@@ -173,100 +165,243 @@ describe('Gemini 모델 목록', () => {
   })
 })
 
-describe('Gemini 호출 오류', () => {
+describe('generateGroundedJson', () => {
+  const request = { apiKey: TEST_API_KEY, model: MODEL, prompt: 'p', responseSchema: { type: 'OBJECT' } }
+
+  it('turns on Google Search and asks for JSON', async () => {
+    const fetcher = stubFetch(() => groundedResponse(SUMMARY_TEXT))
+
+    const result = await generateGroundedJson(request)
+
+    expect(String(fetcher.mock.calls[0]?.[0])).toBe(`${GEMINI_BASE}/models/${MODEL}:generateContent`)
+    const body = requestBody(fetcher, 0)
+    expect(body.tools).toEqual([{ google_search: {} }])
+    expect(body.generationConfig).toEqual({ responseMimeType: 'application/json', responseSchema: { type: 'OBJECT' } })
+    expect(result.ok && result.value.grounding).toEqual({
+      sources: [
+        { title: 'example.test', uri: 'https://example.test/fed' },
+        { title: 'news.test', uri: 'https://example.test/cpi' },
+      ],
+      supports: [
+        { text: '2022년 연준이 기준금리를 빠르게 올리며', sourceIndices: [0] },
+        // 존재하지 않는 출처 위치(5)는 버린다.
+        { text: '미국 8월 소비자물가가 예상보다 높게 발표됐습니다.', sourceIndices: [1] },
+      ],
+      webSearchQueries: ['QLD 2022 하락 원인'],
+      searchSuggestionsHtml: '<div class="chip">QLD 2022 하락 원인</div>',
+    })
+  })
+
+  it('retries once without the JSON schema when the model rejects the combination', async () => {
+    const fetcher = stubFetch((_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      return body.generationConfig
+        ? jsonResponse({ error: { code: 400, message: 'Tool use with a response mime type is unsupported' } }, 400)
+        : groundedResponse(SUMMARY_TEXT)
+    })
+
+    const result = await generateGroundedJson(request)
+
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(requestBody(fetcher, 1).generationConfig).toBeUndefined()
+    expect(requestBody(fetcher, 1).tools).toEqual([{ google_search: {} }])
+    expect(result.ok).toBe(true)
+  })
+
+  it('does not retry on quota errors and names the exhausted quota', async () => {
+    const fetcher = stubFetch(() =>
+      jsonResponse(
+        {
+          error: {
+            code: 429,
+            message: 'You exceeded your current quota.',
+            status: 'RESOURCE_EXHAUSTED',
+            details: [
+              { '@type': 'type.googleapis.com/google.rpc.Help', links: [] },
+              {
+                '@type': 'type.googleapis.com/google.rpc.QuotaFailure',
+                violations: [{ quotaMetric: 'metric-a', quotaId: 'RequestsPerDayPerProject-test' }],
+              },
+              { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '37s' },
+            ],
+          },
+        },
+        429
+      )
+    )
+
+    const result = await generateGroundedJson(request)
+
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        kind: 'quota',
+        httpStatus: 429,
+        message: '이 모델의 오늘 사용 한도를 다 썼습니다. 약 37초 뒤 다시 쓸 수 있습니다. 다른 모델을 고를 수도 있습니다.',
+        detail: expect.stringContaining('429: You exceeded your current quota.'),
+      },
+    })
+  })
+
+  it('tells the user to pick a Flash model when the model has no free tier', async () => {
+    // 2026-12-07 실제 응답에서 확인한 형식: 무료 등급 한도가 0인 모델(gemini-3.1-pro)을 고른 경우
+    stubFetch(() =>
+      jsonResponse(
+        {
+          error: {
+            code: 429,
+            message:
+              'You exceeded your current quota. * Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 0, model: gemini-3.1-pro',
+            details: [
+              {
+                '@type': 'type.googleapis.com/google.rpc.QuotaFailure',
+                violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' }],
+              },
+              { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '56442s' },
+            ],
+          },
+        },
+        429
+      )
+    )
+
+    const result = await generateGroundedJson({ ...request, model: 'gemini-3.1-pro' })
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: { kind: 'quota', message: expect.stringContaining('무료 등급에서 쓸 수 없습니다') },
+    })
+  })
+
   it.each([
-    [429, 'quota'],
     [403, 'permission'],
     [404, 'model-not-found'],
     [503, 'server'],
   ] as const)('maps HTTP %i to %s', async (status, kind) => {
     stubFetch(() => jsonResponse({ error: { code: status, message: 'reason' } }, status))
 
-    const result = await generateGeminiJson({ apiKey: TEST_API_KEY, model: 'gemini-9.0-flash', prompt: 'p', responseSchema: {} })
+    const result = await generateGroundedJson(request)
 
-    expect(result).toEqual({ ok: false, error: { kind, message: expect.stringContaining(`${status}: reason`) } })
+    expect(result).toMatchObject({ ok: false, error: { kind, detail: `${status}: reason` } })
   })
 
   it('reports a blocked prompt instead of an empty answer', async () => {
     stubFetch(() => jsonResponse({ promptFeedback: { blockReason: 'SAFETY' } }))
 
-    const result = await generateGeminiJson({ apiKey: TEST_API_KEY, model: 'm', prompt: 'p', responseSchema: {} })
+    const result = await generateGroundedJson(request)
 
-    expect(result).toEqual({ ok: false, error: { kind: 'blocked', message: expect.stringContaining('SAFETY') } })
+    expect(result).toMatchObject({ ok: false, error: { kind: 'blocked', message: expect.stringContaining('SAFETY') } })
+  })
+})
+
+describe('buildCycleSummaryPrompt', () => {
+  it('gives Gemini the computed market comparison and the sharp drop days', () => {
+    const prompt = buildCycleSummaryPrompt(QLD_CYCLE, QLD_CONTEXT)
+
+    expect(prompt).toContain('종목: ProShares Ultra QQQ (QLD)')
+    expect(prompt).toContain('종목 등락률(달러 기준): -65.2%')
+    expect(prompt).toContain('원/달러 환율 변동: +7.1%')
+    expect(prompt).toContain('같은 기간 나스닥 100: -34.8%')
+    expect(prompt).toContain('2022-09-13: 종목 -10.8%, 같은 날 S&P 500 -4.3%')
+    expect(prompt).toContain('투자 의견')
+  })
+
+  it('marks an ongoing drawdown and a missing comparison', () => {
+    const prompt = buildCycleSummaryPrompt({ ...QLD_CYCLE, isCurrent: true }, null)
+
+    expect(prompt).toContain('현재까지 최저점, 하락 진행 중')
+    expect(prompt).toContain('비교 시세를 받지 못했습니다.')
+  })
+})
+
+describe('parseCycleSummary', () => {
+  it('reads JSON wrapped in a code block', () => {
+    expect(parseCycleSummary('```json\n' + SUMMARY_TEXT + '\n```')?.headline).toBe(
+      '2022년 연준 금리 인상으로 나스닥 100이 급락했습니다.'
+    )
+  })
+
+  it('returns null for prose', () => {
+    expect(parseCycleSummary('죄송하지만 확인할 수 없습니다.')).toBeNull()
+  })
+})
+
+describe('attachSources', () => {
+  const grounding: GroundingResult = {
+    sources: [
+      { title: 'a', uri: 'https://a.test' },
+      { title: 'b', uri: 'https://b.test' },
+    ],
+    supports: [{ text: '"연준이 기준금리를\\n 빠르게 올리며"', sourceIndices: [1] }],
+    webSearchQueries: [],
+    searchSuggestionsHtml: null,
+  }
+
+  it('matches a support segment even when JSON escapes and spacing differ, without changing the text', () => {
+    const text = '2022년 연준이 기준금리를 빠르게 올리며 기술주 가치가 낮아졌습니다.'
+    expect(attachSources(text, grounding)).toEqual({ text, sourceNumbers: [2] })
+  })
+
+  it('leaves a sentence without support unmarked', () => {
+    expect(attachSources('근거 없이 쓴 문장입니다.', grounding)).toEqual({ text: '근거 없이 쓴 문장입니다.', sourceNumbers: [] })
   })
 })
 
 describe('analyzeDrawdownCycle', () => {
-  it('returns news only and never calls Gemini without a user key', async () => {
-    const fetcher = stubFetch(() => geminiTextResponse('{}'))
+  const gemini = { apiKey: TEST_API_KEY, model: MODEL }
 
-    const result = await analyzeDrawdownCycle(QLD_CYCLE, null)
+  it('splits the answer into company, market and date factors with source numbers', async () => {
+    stubFetch(() => groundedResponse(SUMMARY_TEXT))
 
-    expect(result.kind).toBe('news-only')
-    expect(result.sources).toHaveLength(3)
-    expect(fetcher.mock.calls.some(([input]) => String(input).startsWith(GEMINI_BASE))).toBe(false)
+    const result = await analyzeDrawdownCycle(QLD_CYCLE, QLD_CONTEXT, gemini)
+
+    expect(result.kind).toBe('ai')
+    if (result.kind !== 'ai') return
+    expect(result.model).toBe(MODEL)
+    expect(result.companyFactors).toEqual([
+      { text: 'QLD는 나스닥 100 일간 수익률의 2배를 추종해 하락 폭이 커졌습니다.', sourceNumbers: [] },
+    ])
+    expect(result.marketFactors).toEqual([
+      { text: '2022년 연준이 기준금리를 빠르게 올리며 기술주 가치가 낮아졌습니다.', sourceNumbers: [1] },
+      { text: '근거 없이 쓴 문장입니다.', sourceNumbers: [] },
+    ])
+    expect(result.keyDates).toEqual([
+      { date: '2022-09-13', text: '미국 8월 소비자물가가 예상보다 높게 발표됐습니다.', sourceNumbers: [2] },
+    ])
+    expect(result.searchSuggestionsHtml).toBe('<div class="chip">QLD 2022 하락 원인</div>')
+    expect(result.rawResponse).toBe(SUMMARY_TEXT)
   })
 
   it('surfaces the Gemini failure instead of a canned explanation', async () => {
     stubFetch(() => jsonResponse({ error: { code: 403, message: 'Request had insufficient authentication scopes.' } }, 403))
 
-    const result = await analyzeDrawdownCycle(QLD_CYCLE, { apiKey: TEST_API_KEY, model: 'gemini-9.0-flash' })
+    const result = await analyzeDrawdownCycle(QLD_CYCLE, QLD_CONTEXT, gemini)
 
-    expect(result.kind).toBe('ai-error')
-    if (result.kind === 'ai-error') {
-      expect(result.message).toContain('insufficient authentication scopes')
-      expect(result.rawResponse).toBeNull()
-    }
+    expect(result).toMatchObject({
+      kind: 'ai-error',
+      errorKind: 'permission',
+      detail: expect.stringContaining('insufficient authentication scopes'),
+      rawResponse: null,
+    })
     // 이전 버전이 실패 시 만들던 대체 문장이 다시 나오면 안 된다.
     expect(JSON.stringify(result)).not.toMatch(/구조적 악재 둔화|200 OK \(Gemini Pro Engine\)/)
   })
 
-  it('returns the model’s own JSON and drops article numbers that do not exist', async () => {
-    const modelText = JSON.stringify({
-      headline: '나스닥 100 급락으로 2배 레버리지 손실 확대',
-      summary: '수집 기사에는 종목과 관련된 내용이 없습니다.',
-      basis: 'general-knowledge',
-      usedArticleNumbers: [2, 9],
-    })
-    const fetcher = stubFetch(() => geminiTextResponse(modelText))
-
-    const result = await analyzeDrawdownCycle(QLD_CYCLE, { apiKey: TEST_API_KEY, model: 'gemini-9.0-flash' })
-
-    expect(result).toMatchObject({
-      kind: 'ai',
-      model: 'gemini-9.0-flash',
-      headline: '나스닥 100 급락으로 2배 레버리지 손실 확대',
-      basis: 'general-knowledge',
-      usedArticleNumbers: [2],
-      rawResponse: modelText,
-    })
-
-    const geminiCall = fetcher.mock.calls.find(([input]) => String(input).startsWith(GEMINI_BASE))
-    expect(String(geminiCall?.[0])).toBe(`${GEMINI_BASE}/models/gemini-9.0-flash:generateContent`)
-    const body = JSON.parse(String(geminiCall?.[1]?.body))
-    expect(body.generationConfig.responseMimeType).toBe('application/json')
-  })
-
   it('reports a non-JSON answer as an error and keeps the raw text', async () => {
-    stubFetch(() => geminiTextResponse('죄송하지만 JSON으로 답할 수 없습니다.'))
+    stubFetch(() => groundedResponse('죄송하지만 JSON으로 답할 수 없습니다.'))
 
-    const result = await analyzeDrawdownCycle(QLD_CYCLE, { apiKey: TEST_API_KEY, model: 'gemini-9.0-flash' })
+    const result = await analyzeDrawdownCycle(QLD_CYCLE, QLD_CONTEXT, gemini)
 
     expect(result).toMatchObject({ kind: 'ai-error', rawResponse: '죄송하지만 JSON으로 답할 수 없습니다.' })
   })
 })
 
-describe('buildCycleSummaryPrompt', () => {
-  it('lists articles without HTML and marks an ongoing drawdown', () => {
-    const prompt = buildCycleSummaryPrompt(QLD_CYCLE, parseNewsRss(QLD_RSS, 2026, 2026))
-
-    expect(prompt).toContain('2026-11-20 현재까지 최저점(하락 진행 중)')
-    expect(prompt).toContain('[1] Calls for action after man waits hours')
-    expect(prompt).not.toMatch(/&lt;|<a |<font/)
-    expect(prompt).not.toMatch(/D램|반도체 치킨게임/)
-  })
-
-  it('says so when no article was found', () => {
-    expect(buildCycleSummaryPrompt(QLD_CYCLE, [])).toContain('수집된 기사 없음')
+describe('formatRetryDelay', () => {
+  it('formats Google retry delays in Korean units', () => {
+    expect(formatRetryDelay(37)).toBe('37초')
+    expect(formatRetryDelay(600)).toBe('10분')
+    expect(formatRetryDelay(56442)).toBe('15시간 41분')
+    expect(formatRetryDelay(7200)).toBe('2시간')
   })
 })
